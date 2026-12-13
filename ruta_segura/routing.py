@@ -37,6 +37,8 @@ from .core import (
     SafePoint,
     TripPlan,
     TripStop,
+    error_tool,
+    json_compacto,
 )
 from .geocoding import Geocoder, normalizar
 from .graph import (
@@ -83,18 +85,8 @@ def _crear_geocoder(*, usar_red: bool = True) -> Geocoder:
 # ---------------------------------------------------------------------------
 # Utilidades de entrada y salida
 # ---------------------------------------------------------------------------
-def _json(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-
-
-def _error(tool_name: str, code: str, mensaje: str, **extra: Any) -> dict[str, Any]:
-    return {
-        "ok": False,
-        "tool": tool_name,
-        "error": code,
-        "mensaje": mensaje,
-        **extra,
-    }
+_json = json_compacto
+_error = error_tool
 
 
 def _detalle_geo(nombre: str, geo: GeocodeResult) -> dict[str, Any]:
@@ -866,12 +858,8 @@ def _plan_brigada(
         rutas_por_tramo.append(tramo_retorno)
         ruta_nodos.extend(tramo_retorno[1:])
 
-        distancia_salida_m = sum(
-            parada.access.pre_length for parada in paradas
-        )
-        distancia_viaje_m = (
-            sum(path_length(seguro, t) for t in rutas_por_tramo)
-            + distancia_salida_m
+        distancia_viaje_m = sum(path_length(seguro, t) for t in rutas_por_tramo) + sum(
+            t["metros"] for t in pre_tramos
         )
         retorno_m = path_length(seguro, tramo_retorno)
         conduccion_min = sum(

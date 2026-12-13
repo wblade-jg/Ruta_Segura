@@ -18,7 +18,7 @@ from shapely.geometry import LineString, Point
 from shapely.geometry.base import BaseGeometry
 
 from . import core as config
-from .core import GraphAccess, ThreatZones, get_threat_zones
+from .core import GraphAccess, ThreatZones, get_threat_zones, normalizar
 
 try:  # scipy viene con osmnx, pero se deja un fallback por robustez.
     from scipy.spatial import cKDTree
@@ -73,20 +73,12 @@ def path_coords(G: nx.Graph, path: Iterable[int]) -> list[tuple[float, float]]:
     return [(G.nodes[n]["y"], G.nodes[n]["x"]) for n in path]
 
 
-def _normalizar(texto: str) -> str:
-    import unicodedata
-
-    texto = unicodedata.normalize("NFKD", str(texto))
-    texto = "".join(c for c in texto if not unicodedata.combining(c))
-    return texto.lower()
-
-
 def velocidad_arista_kmh(data: dict) -> float:
     """25 km/h en calles del valle; 40 km/h en la Autopista Rumiñahui."""
     nombre = data.get("name", "")
     nombres = nombre if isinstance(nombre, (list, tuple)) else [nombre]
     for n in nombres:
-        n_norm = _normalizar(n or "")
+        n_norm = normalizar(n or "")
         if "autopista" in n_norm and "ruminahui" in n_norm:
             return config.VELOCIDAD_AUTOPISTA_KMH
     return config.VELOCIDAD_VEHICULO_KMH
@@ -182,11 +174,6 @@ def nodos_que_alcazan(G: nx.Graph, destinos: Iterable[int]) -> set[int]:
 
 def nodos_alcanzables_desde(G: nx.Graph, origen: int) -> set[int]:
     return nx.descendants(G, origen) | {origen}
-
-
-def nodos_en_componente(G: nx.Graph, nodo: int) -> set[int]:
-    UG = G.to_undirected(as_view=True)
-    return nx.node_connected_component(UG, nodo)
 
 
 # ---------------------------------------------------------------------------
@@ -403,8 +390,3 @@ def get_network() -> NetworkData:
         eliminadas_walk=elim_walk,
         eliminadas_drive=elim_drive,
     )
-
-
-def reiniciar_redes() -> None:
-    """Limpia la caché de grafos (útil para pruebas)."""
-    get_network.cache_clear()

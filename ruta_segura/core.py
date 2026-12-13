@@ -8,7 +8,10 @@ lectura ``config.VELOCIDAD_PIE_KMH``.
 from __future__ import annotations
 
 import json
+import math
+import re
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -86,6 +89,50 @@ def asegurar_salidas() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Utilidades compartidas por el motor y los agentes
+# ---------------------------------------------------------------------------
+def json_compacto(payload: dict[str, Any]) -> str:
+    """Serializa el payload de una tool como JSON compacto."""
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def error_tool(
+    tool_name: str, code: str, mensaje: str, **extra: Any
+) -> dict[str, Any]:
+    """Construye el payload estándar de error de una tool."""
+    return {
+        "ok": False,
+        "tool": tool_name,
+        "error": code,
+        "mensaje": mensaje,
+        **extra,
+    }
+
+
+def sin_acentos(texto: str) -> str:
+    """Quita las marcas diacríticas de un texto."""
+    descompuesto = unicodedata.normalize("NFKD", str(texto))
+    return "".join(c for c in descompuesto if not unicodedata.combining(c))
+
+
+def normalizar(texto: str) -> str:
+    """Minúsculas, sin acentos, sin signos y con espacios simples."""
+    texto = sin_acentos(texto).lower()
+    texto = re.sub(r"[^a-z0-9ñ]+", " ", texto)
+    return re.sub(r"\s+", " ", texto).strip()
+
+
+def distancia_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Distancia haversine aproximada en metros."""
+    radio = 6_371_000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = p2 - p1
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * radio * math.asin(min(1.0, math.sqrt(a)))
+
+
+# ---------------------------------------------------------------------------
 # Modelos
 # ---------------------------------------------------------------------------
 @dataclass
@@ -134,13 +181,9 @@ class SafePoint:
     capacidad: int
     direccion: str = ""
     tipo: str = "punto seguro de concentración"
+    # cupo_disponible es un snapshot usado al construir el objeto.
+    # El cupo actualizado siempre viene de SafePointRegistry.cupo().
     cupo_disponible: Optional[int] = None
-
-    @property
-    def cupo(self) -> int:
-        if self.cupo_disponible is None:
-            return self.capacidad
-        return max(0, self.cupo_disponible)
 
 @dataclass
 class Persona:

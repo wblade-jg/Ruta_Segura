@@ -65,7 +65,6 @@ def crear_mapa(
         tiles="OpenStreetMap",
         control_scale=True,
     )
-    LayerControl(collapsed=False).add_to(mapa)
     _agregar_aviso(mapa)
     return mapa
 
@@ -299,6 +298,8 @@ def dibujar_evacuacion(
         ),
     )
     ajustar_limites(mapa, coords_segura + coords_completo)
+    # LayerControl debe agregarse al final para que Folium defina primero todas las capas JS.
+    LayerControl(collapsed=False).add_to(mapa)
     return guardar_mapa(mapa, nombre_archivo("evacuacion", str(nombre_origen)))
 
 
@@ -386,4 +387,6 @@ def dibujar_brigada(
         )
 
     ajustar_limites(mapa, coords_mapa)
+    # LayerControl debe agregarse al final para que Folium defina primero todas las capas JS.
+    LayerControl(collapsed=False).add_to(mapa)
     return guardar_mapa(mapa, nombre_archivo("brigada", vehiculo))

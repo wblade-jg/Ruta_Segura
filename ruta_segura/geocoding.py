@@ -17,16 +17,22 @@ import math
 import re
 import threading
 import time
-import unicodedata
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Optional
 
 import requests
 
 from . import core as config
-from .core import GeocodeResult, ThreatZones, get_threat_zones
+from .core import (
+    GeocodeResult,
+    ThreatZones,
+    distancia_m,
+    get_threat_zones,
+    normalizar,
+    sin_acentos,
+)
 
 # ---------------------------------------------------------------------------
 # Normalización de texto
@@ -95,18 +101,6 @@ _SECTORES = {
 }
 
 
-def sin_acentos(texto: str) -> str:
-    descompuesto = unicodedata.normalize("NFKD", str(texto))
-    return "".join(c for c in descompuesto if not unicodedata.combining(c))
-
-
-def normalizar(texto: str) -> str:
-    """Minúsculas, sin acentos, sin signos y con espacios simples."""
-    texto = sin_acentos(texto).lower()
-    texto = re.sub(r"[^a-z0-9ñ]+", " ", texto)
-    return re.sub(r"\s+", " ", texto).strip()
-
-
 def limpiar_muletillas(texto: str) -> str:
     """Quita descripciones coloquiales antes de consultar Nominatim."""
     limpio = normalizar(texto)
@@ -126,16 +120,6 @@ def clave(texto: str) -> str:
 
 def clave_ordenada(texto: str) -> tuple[str, ...]:
     return tuple(sorted(clave(texto).split()))
-
-
-def _distancia_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Distancia haversine aproximada en metros."""
-    r = 6_371_000.0
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp = p2 - p1
-    dl = math.radians(lon2 - lon1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
 
 
 def _detectar_sector(texto: str) -> Optional[tuple[str, str]]:
@@ -528,7 +512,7 @@ class Geocoder:
             if not config.dentro_bbox(float(c["lat"]), float(c["lon"])):
                 continue
             if any(
-                _distancia_m(c["lat"], c["lon"], u["lat"], u["lon"]) < 50.0
+                distancia_m(c["lat"], c["lon"], u["lat"], u["lon"]) < 50.0
                 for u in unicos
             ):
                 continue
@@ -550,7 +534,7 @@ class Geocoder:
             c
             for c in unicos[1:]
             if float(c.get("confianza", 0)) >= float(mejor.get("confianza", 0)) - 0.04
-            and _distancia_m(c["lat"], c["lon"], mejor["lat"], mejor["lon"])
+            and distancia_m(c["lat"], c["lon"], mejor["lat"], mejor["lon"])
             > config.AMBIGUEDAD_METROS
         ]
         if rivales:
@@ -661,9 +645,9 @@ class Geocoder:
         return candidatos
 
     def _buscar_nominatim(
-        self, texto: str, *, permitir_red: Optional[bool] = None
+        self, texto: str, *, permitir_red: bool
     ) -> GeocodeResult:
-        usar_red = self.usar_red if permitir_red is None else permitir_red
+        usar_red = permitir_red
         if not usar_red:
             return GeocodeResult(
                 ok=False,
@@ -806,11 +790,3 @@ class Geocoder:
 
         # 4. Nominatim acotado al viewbox.
         return self._buscar_nominatim(texto, permitir_red=usar_red)
-
-    def resolver_lote(
-        self, textos: Iterable[str], *, permitir_red: Optional[bool] = None
-    ) -> list[GeocodeResult]:
-        """Geocodifica una lista respetando el límite de 1.1 s de Nominatim."""
-        return [
-            self.resolver(texto, permitir_red=permitir_red) for texto in textos
-        ]
