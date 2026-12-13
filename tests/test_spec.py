@@ -154,6 +154,58 @@ def test_fallback_nominatim_y_cache(tmp_path):
     assert r2.fuente == "catalogo_local"
 
 
+def test_permitir_red_false_anula_usar_red() -> None:
+    class FakeNominatim(NominatimClient):
+        def __init__(self):
+            self.llamadas = 0
+            self.ultimo_error = ""
+
+        def buscar(self, texto, limite=5):
+            self.llamadas += 1
+            return []
+
+    fake = FakeNominatim()
+    geocoder = Geocoder(nominatim=fake, usar_red=True)
+    r = geocoder.resolver(
+        "zzzz calle inventada 12345", permitir_red=False
+    )
+
+    assert not r.ok
+    assert r.fuente == "sin_red"
+    assert fake.llamadas == 0
+
+
+def test_permitir_red_true_anula_usar_red(tmp_path) -> None:
+    class FakeNominatim(NominatimClient):
+        def __init__(self):
+            self.llamadas = 0
+            self.ultimo_error = ""
+
+        def buscar(self, texto, limite=5):
+            self.llamadas += 1
+            return [
+                {
+                    "lat": "-0.3010",
+                    "lon": "-78.4750",
+                    "display_name": "Dirección de prueba, Conocoto",
+                    "name": "Dirección de prueba",
+                    "importance": 0.2,
+                    "address": {"suburb": "Conocoto", "city": "Quito"},
+                }
+            ]
+
+    fake = FakeNominatim()
+    catalogo = CatalogoLugares(cache_path=tmp_path / "cache.json")
+    geocoder = Geocoder(
+        catalogo=catalogo, nominatim=fake, usar_red=False
+    )
+    r = geocoder.resolver("Dirección de prueba 123", permitir_red=True)
+
+    assert r.ok
+    assert r.fuente == "nominatim"
+    assert fake.llamadas == 1
+
+
 # ---------------------------------------------------------------------------
 # Puntos seguros y grafo seguro
 # ---------------------------------------------------------------------------
@@ -214,6 +266,7 @@ def test_origen_dentro_de_amenaza():
     assert payload["salida_zona"]["dentro_amenaza"] is True
     assert payload["salida_zona"]["tramo_m"] >= 0
     assert payload["comparacion"]["completo_cruza_cotopaxi"] is True
+    assert payload["comparacion"]["seguro_cruza_cotopaxi"] is True
     assert _mapa_de(payload).exists()
 
 
@@ -313,6 +366,50 @@ def test_brigada_camioneta_doble_cabina():
     assert payload["viajes"][0]["ocupacion"] == 4
     assert "tsp" in payload["viajes"][0]
     assert _mapa_de(payload).exists()
+
+
+def test_brigada_acepta_alias_del_multimodal():
+    personas = [
+        {
+            "nombre": "Familia Cando",
+            "direccion_referencia": "San Rafael, cerca del puente",
+            "condicion": "1 niña, 1 embarazada",
+            "cantidad_personas": 3,
+        }
+    ]
+    payload = _plan_brigada(
+        personas, "furgoneta adaptada", usar_red=False
+    )
+
+    assert payload["ok"] is True
+    assert payload["personas"] == 3
+    assert payload["sillas_ruedas"] == 0
+    assert _mapa_de(payload).exists()
+
+
+def test_brigada_distancia_incluye_tramo_de_salida(monkeypatch):
+    from ruta_segura import routing
+
+    personas = [
+        {
+            "nombre": "Dentro de Cotopaxi",
+            "lat": -0.3015,
+            "lon": -78.4625,
+            "condicion": "ninguna",
+        }
+    ]
+
+    original = routing.path_length
+    monkeypatch.setattr(routing, "path_length", lambda _G, _p: 1000.0)
+    payload = _plan_brigada(personas, "camioneta doble cabina", usar_red=False)
+    monkeypatch.setattr(routing, "path_length", original)
+
+    assert payload["ok"] is True
+    viaje = payload["viajes"][0]
+    assert viaje["salida_zona_m"] > 0
+    # Tres tramos de 1 km (base -> persona -> destino -> base) más la salida.
+    esperado = round((3 * 1000.0 + viaje["salida_zona_m"]) / 1000.0, 2)
+    assert viaje["distancia_km"] == pytest.approx(esperado, abs=0.01)
 
 
 def test_brigada_furgoneta_adaptada():

@@ -56,6 +56,7 @@ MENSAJE_SIN_CONTEXTO = (
 MENSAJE_RECONSTRUIR = (
     "Reconstruye la colección con: python -m asistente.normativa --reconstruir"
 )
+SIMILITUD_MINIMA_NORMATIVA = 0.15
 
 # Títulos legibles de cada documento (no se modifican los .txt originales).
 DOCUMENTOS = {
@@ -343,11 +344,16 @@ def buscar_normativa(
     *,
     k: int | None = None,
     coleccion: Any | None = None,
+    similitud_minima: float | None = None,
 ) -> dict[str, Any]:
     """Recupera fragmentos de normativa con su cita.
 
     Nunca lanza excepciones por datos de entrada: devuelve un dict con
     ``ok: bool``. La colección se puede inyectar para pruebas.
+
+    ``similitud_minima`` descarta fragmentos poco relevantes; si ninguno
+    supera el umbral se devuelve ``sin_contexto`` para que el agente use el
+    fallback del protocolo en lugar de improvisar.
     """
     texto = (pregunta or "").strip()
     if not texto:
@@ -366,6 +372,12 @@ def buscar_normativa(
             "error": "top_k_invalido",
             "mensaje": "top_k debe ser un entero mayor o igual a 1.",
         }
+
+    umbral = (
+        SIMILITUD_MINIMA_NORMATIVA
+        if similitud_minima is None
+        else float(similitud_minima)
+    )
 
     try:
         almacen = coleccion if coleccion is not None else obtener_coleccion()
@@ -394,7 +406,11 @@ def buscar_normativa(
     fragmentos: list[dict[str, Any]] = []
     for documento, distancia in resultados:
         metadata = dict(documento.metadata or {})
-        distancia = float(distancia)
+        similitud = round(
+            max(0.0, min(1.0, 1.0 - float(distancia))), 4
+        )
+        if similitud < umbral:
+            continue
         fragmentos.append(
             {
                 "archivo": metadata.get("archivo", ""),
@@ -402,7 +418,7 @@ def buscar_normativa(
                 "seccion": str(metadata.get("seccion", "")),
                 "titulo": metadata.get("titulo", ""),
                 "chunk_id": metadata.get("chunk_id", ""),
-                "similitud": round(max(0.0, min(1.0, 1.0 - distancia)), 4),
+                "similitud": similitud,
                 "cita": (
                     f"{metadata.get('documento', '')}, "
                     f"sección {metadata.get('seccion', '')} "
@@ -418,6 +434,7 @@ def buscar_normativa(
             "tool": "consultar_normativa",
             "error": "sin_contexto",
             "pregunta": texto,
+            "similitud_minima": umbral,
             "mensaje": MENSAJE_SIN_CONTEXTO,
         }
 
@@ -426,6 +443,7 @@ def buscar_normativa(
         "tool": "consultar_normativa",
         "pregunta": texto,
         "top_k": limite,
+        "similitud_minima": umbral,
         "fragmentos": fragmentos,
         "citas": [fragmento["cita"] for fragmento in fragmentos],
         "instruccion": (
@@ -527,6 +545,7 @@ if __name__ == "__main__":
 __all__ = [
     "DESCRIPCION_TOOL",
     "MENSAJE_SIN_CONTEXTO",
+    "SIMILITUD_MINIMA_NORMATIVA",
     "TOOLS_NORMATIVA",
     "SeccionNormativa",
     "buscar_normativa",

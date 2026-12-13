@@ -660,8 +660,11 @@ class Geocoder:
         candidatos.sort(key=lambda c: c["confianza"], reverse=True)
         return candidatos
 
-    def _buscar_nominatim(self, texto: str) -> GeocodeResult:
-        if not self.usar_red:
+    def _buscar_nominatim(
+        self, texto: str, *, permitir_red: Optional[bool] = None
+    ) -> GeocodeResult:
+        usar_red = self.usar_red if permitir_red is None else permitir_red
+        if not usar_red:
             return GeocodeResult(
                 ok=False,
                 fuente="sin_red",
@@ -802,7 +805,7 @@ class Geocoder:
                 return resultado
 
         # 4. Nominatim acotado al viewbox.
-        return self._buscar_nominatim(texto)
+        return self._buscar_nominatim(texto, permitir_red=usar_red)
 
     def resolver_lote(
         self, textos: Iterable[str], *, permitir_red: Optional[bool] = None

@@ -448,17 +448,20 @@ def leer_lista_brigada_datos(
 
     try:
         imagen_bytes = ruta.read_bytes()
-        nitidez = medir_nitidez(imagen_bytes)
     except OSError:
         return _error(
             "imagen_no_encontrada",
             f"No pude abrir '{nombre}' como imagen.",
-            disponibles=_imagenes_disponibles(directorio),
+            disponibles=_imagenes_disponibles(_directorio),
         )
+
+    try:
+        nitidez = medir_nitidez(imagen_bytes)
     except Exception:
         return _error(
             "imagen_invalida",
             f"'{nombre}' no parece ser una imagen PNG o JPG válida.",
+            disponibles=_imagenes_disponibles(_directorio),
         )
 
     limite = UMBRAL_NITIDEZ if umbral_nitidez is None else float(umbral_nitidez)

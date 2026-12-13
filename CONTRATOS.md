@@ -27,7 +27,7 @@ constantes de configuración. Derivado del código actual (ver referencias
 
 ## 1. Tool pública `ruta_evacuacion`
 
-`routing.py:523-543`. Ruta segura al punto de evacuación con cupo más cercano.
+`ruta_evacuacion` en `routing.py`. Ruta segura al punto de evacuación con cupo más cercano.
 
 ### Entrada
 
@@ -111,7 +111,7 @@ Códigos (`routing.py`):
 
 ## 2. Tool pública `ruta_brigada`
 
-`routing.py:948-962`. Plan de recogida con capacidad, varios viajes y TSP.
+`ruta_brigada` en `routing.py`. Plan de recogida con capacidad, varios viajes y TSP.
 
 ### Entrada
 
@@ -126,10 +126,10 @@ Cada elemento de `personas`:
 | `nombre` | `str` | Nombre o etiqueta. |
 | `lat` / `latitud` | `float` | Coordenada directa (junto con lon). |
 | `lon` / `longitud` / `lng` | `float` | Coordenada directa. |
-| `direccion` / `referencia` / `texto` | `str` | Alternativa a coordenadas; se geocodifica. |
+| `direccion` / `direccion_referencia` / `referencia` / `texto` | `str` | Alternativa a coordenadas; se geocodifica. |
 | `condicion` | `str` | `"silla de ruedas"` ⇒ ocupa **2** cupos. Default `"ninguna"`. |
 | `telefono` | `str` | Informativo. |
-| `cantidad` | `int` | Expande la entrada en N personas (`_expandir_personas`). |
+| `cantidad` / `cantidad_personas` | `int` | Expande la entrada en N personas (`_expandir_personas`). |
 
 Regla: cada persona **debe** tener coordenadas **o** dirección; si no,
 `_plan_brigada` acumula el error y devuelve `geocodificacion` con `detalles`.
@@ -167,6 +167,7 @@ Cualquier otro valor ⇒ `vehiculo_invalido` (con `opciones`).
       "conduccion_min": 0.0,
       "abordaje_min": 0.0,
       "salida_zona_min": 0.0,
+      "salida_zona_m": 0.0,
       "tiempo_total_min": 0.0,
       "tsp": {
         "exacto_km": 0.0,
@@ -186,6 +187,10 @@ Notas:
 - `ocupacion` = suma de `cupos_equivalentes` (silla = 2).
 - `abordaje_min` = 10 min por silla de ruedas, 5 min por persona.
 - `salida_zona_min` = tiempo de los tramos previos de personas dentro de Cotopaxi.
+- `salida_zona_m` = metros de esos tramos previos; `distancia_km` **incluye**
+  `salida_zona_m` además del recorrido por `G_seguro`.
+- La distancia incluye `pre_length` de cada persona dentro de Cotopaxi, de modo
+  que tiempo y distancia usan la misma base.
 - `tsp.exacto_km` es `null` si hay más de 7 personas (no se permuta); se usa
   `nn_2opt`.
 - El cierre por viaje descuenta cupo en una copia en memoria (`cupos_plan`);
@@ -324,8 +329,7 @@ Cascada: coordenadas directas → Chroma → catálogo/caché → Nominatim acot
 `nominatim_sin_resultado`, `desambiguacion`, `datos_incompletos`,
 `datos_invalidos`.
 
-⚠️ **Desviación conocida:** `permitir_red` se calcula pero no se usa; manda
-`self.usar_red` del constructor (`geocoding.py:723, 664`).
+`permitir_red` sobrescribe `usar_red` del constructor en ambas direcciones.
 
 ### `CatalogoLugares`
 
@@ -507,16 +511,15 @@ Escrito por `SafePointRegistry`; se ignora el estado de IDs desconocidos.
    Cotopaxi y para la comparación obligatoria.
 4. Los planes **no consumen cupos**; solo leen `estado_cupos.json`.
 5. `seguro_km` es `pre_length + Dijkstra`; `desvio_km = seguro − completo`.
+   `seguro_cruza_cotopaxi` incluye el `pre_path` de salida si el origen está
+   dentro de la amenaza.
 6. Una silla de ruedas ocupa **2** cupos equivalentes.
 7. Nominatim es el **último** recurso y respeta 1.1 s entre peticiones.
 
 ### Desviaciones conocidas (a fecha del documento)
 
-- `Geocoder.resolver(permitir_red=...)` no aplica el override; manda
-  `self.usar_red` del constructor.
-- `--sin-red` en la CLI se ignora para `evacuacion` y `brigada` (no se reenvía).
-- La salida de `ruta_brigada` reporta `salida_zona_min` aunque no haya personas
-  dentro de la amenaza (valor 0.0).
+- La salida de `ruta_brigada` reporta `salida_zona_min` y `salida_zona_m`
+  aunque no haya personas dentro de la amenaza (valor 0.0).
 
 ---
 
@@ -531,7 +534,6 @@ graph.py      → NetworkData, get_network, snapping, rutas y métricas
 routing.py    → tools ruta_evacuacion / ruta_brigada + helpers TSP
                 + configurar_indice_lugares() para la cascada Chroma
 maps.py       → dibujar_evacuacion / dibujar_brigada (HTML en salidas/)
-cli.py        → argparse, render de prosa y aviso académico
 ```
 
 ---
@@ -644,8 +646,8 @@ Reglas:
   ruta.
 - La nitidez se mide antes de llamar a Gemini; por debajo de `500` se devuelve
   `imagen_borrosa` sin leer.
-- `ruta_brigada` sigue esperando el esquema canónico (los alias se normalizan
-  en este módulo; aceptarlos directamente en `routing.py` es la tarea R-06).
+- `ruta_brigada` acepta el esquema canónico y también los alias
+  `cantidad_personas` y `direccion_referencia` directamente.
 
 **Salida de error:**
 
@@ -710,3 +712,45 @@ Reglas:
 | `sin_coincidencias` | `consulta` | Ningún candidato supera la similitud mínima. |
 | `configuracion` | `reconstruir` | Falta `GOOGLE_API_KEY` o una dependencia. |
 | `coleccion_no_disponible` | `detalle`, `reconstruir` | Chroma no está disponible o hay que reconstruir. |
+
+### 10.4 `consultar_normativa` (`asistente/normativa.py`)
+
+Recupera secciones del protocolo y del plan de brigadas desde Chroma. Un chunk
+por sección numerada (20 en total); devuelve los fragmentos con su cita.
+
+**Entrada:** `consultar_normativa(pregunta: str, *, k: int | None = None)`.
+
+**Salida de éxito:**
+
+```json
+{
+  "ok": true,
+  "tool": "consultar_normativa",
+  "pregunta": "string",
+  "top_k": 4,
+  "similitud_minima": 0.15,
+  "fragmentos": [
+    {
+      "archivo": "01_Protocolo_Evacuacion_Lahares.txt",
+      "documento": "Protocolo de Evacuación ante Lahares",
+      "seccion": "7", "titulo": "MOCHILA DE EMERGENCIA",
+      "chunk_id": "string", "similitud": 0.62,
+      "cita": "documento, sección 7 (MOCHILA DE EMERGENCIA)",
+      "texto": "string"
+    }
+  ],
+  "citas": ["string"],
+  "instruccion": "string"
+}
+```
+
+Reglas:
+
+- `similitud = 1 − distancia` (coseno). Se descartan los fragmentos por debajo
+  de `SIMILITUD_MINIMA_NORMATIVA` (0.15 por defecto). El umbral se puede
+  sobrescribir con `similitud_minima` para diagnóstico.
+- Si ningún fragmento supera el umbral, la tool devuelve `sin_contexto` con
+  `MENSAJE_SIN_CONTEXTO` (incluye "No tengo esa información" y ECU 911).
+
+**Salida de error:** `pregunta_vacia`, `top_k_invalido`, `configuracion`,
+`coleccion_no_disponible` y `sin_contexto`.

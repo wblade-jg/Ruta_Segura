@@ -228,8 +228,9 @@ siguen usando el catálogo local. La configuración de Gemini vive en
   `gemini-embedding-2-preview`. Se reutiliza si el corpus no cambió; la huella
   queda en `chroma_db/normativa/manifest_normativa.json`.
 - **Tool:** `consultar_normativa(pregunta)` devuelve JSON compacto con
-  `ok: bool`, `fragmentos` y `citas` (documento + sección + título). Si no hay
-  contexto responde `"No tengo esa información"` y recomienda el ECU 911.
+  `ok: bool`, `fragmentos` y `citas` (documento + sección + título). Descarta
+  fragmentos con similitud menor a `0.15`; si ninguno supera el umbral devuelve
+  `sin_contexto` con `"No tengo esa información"` y recomienda el ECU 911.
 
 ```bash
 # Reconstruir desde cero (requiere GOOGLE_API_KEY)
@@ -293,7 +294,8 @@ python -m pytest -q tests/test_accion.py
   inventa datos.
 - **Esquema canónico:** `{nombre, direccion, condicion, cantidad,
   sillas_ruedas, telefono}`. Se aceptan los alias del notebook
-  (`direccion_referencia` → `direccion`, `cantidad_personas` → `cantidad`).
+  (`direccion_referencia` → `direccion`, `cantidad_personas` → `cantidad`);
+  `ruta_brigada` también los acepta directamente.
 - **Escenario:** `lista_brigada_conocoto.png` tiene 6 filas, 8 personas y 2
   sillas de ruedas. El teléfono faltante de Teresa Ayala se informa como dato
   opcional y no bloquea el cálculo de la ruta.

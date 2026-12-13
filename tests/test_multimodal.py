@@ -124,6 +124,21 @@ def test_imagen_borrosa_se_rechaza_antes_del_modelo() -> None:
     assert resultado["nitidez"] < multimodal.UMBRAL_NITIDEZ
 
 
+def test_imagen_corrupta_devuelve_error_sin_nameerror(tmp_path) -> None:
+    (tmp_path / "corrupta.png").write_bytes(b"esto no es una imagen")
+
+    def no_llamar(*_args, **_kwargs):
+        raise AssertionError("no debe llamarse al lector")
+
+    resultado = multimodal.leer_lista_brigada_datos(
+        "corrupta.png", carpeta=tmp_path, lector=no_llamar
+    )
+
+    assert resultado["ok"] is False
+    assert resultado["error"] == "imagen_invalida"
+    assert "corrupta.png" in resultado["disponibles"]
+
+
 def test_imagen_subida_se_encuentra_en_uploads(
     monkeypatch, tmp_path
 ) -> None:

@@ -179,6 +179,47 @@ def test_coleccion_sin_resultados_pide_ecu_911() -> None:
     assert "ECU 911" in resultado["mensaje"]
 
 
+class ColeccionBajaSimilitud:
+    """Doble que devuelve un fragmento con similitud 0.05."""
+
+    def similarity_search_with_score(self, query: str, k: int = 4):
+        from types import SimpleNamespace
+
+        documento = SimpleNamespace(
+            metadata={
+                "archivo": "01_Protocolo_Evacuacion_Lahares.txt",
+                "documento": "Protocolo",
+                "seccion": "1",
+                "titulo": "OBJETIVO",
+                "chunk_id": "1",
+            },
+            page_content="Texto poco relacionado con la pregunta.",
+        )
+        return [(documento, 0.95)]
+
+
+def test_fragmentos_bajo_el_umbral_se_descartan() -> None:
+    resultado = normativa.buscar_normativa(
+        "¿Cómo preparo una pizza?", coleccion=ColeccionBajaSimilitud()
+    )
+
+    assert resultado["ok"] is False
+    assert resultado["error"] == "sin_contexto"
+    assert "No tengo esa información" in resultado["mensaje"]
+    assert resultado["similitud_minima"] == normativa.SIMILITUD_MINIMA_NORMATIVA
+
+
+def test_umbral_se_puede_bajar_para_diagnostico() -> None:
+    resultado = normativa.buscar_normativa(
+        "¿Cómo preparo una pizza?",
+        coleccion=ColeccionBajaSimilitud(),
+        similitud_minima=0.0,
+    )
+
+    assert resultado["ok"] is True
+    assert len(resultado["fragmentos"]) == 1
+
+
 def test_error_de_configuracion_se_devuelve_como_dato(monkeypatch) -> None:
     def falla() -> None:
         raise ConfiguracionError("Falta la variable GOOGLE_API_KEY.")

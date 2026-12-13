@@ -146,14 +146,18 @@ def _expandir_personas(personas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Expande ``cantidad`` (p. ej. 'Familia Cando (3)') en personas."""
     expandidas: list[dict[str, Any]] = []
     for p in personas:
+        cantidad_raw = p.get("cantidad")
+        if cantidad_raw in (None, ""):
+            cantidad_raw = p.get("cantidad_personas", 1)
         try:
-            cantidad = int(p.get("cantidad", 1) or 1)
+            cantidad = int(cantidad_raw or 1)
         except (TypeError, ValueError):
             cantidad = 1
         cantidad = max(1, cantidad)
         for i in range(cantidad):
             q = dict(p)
             q.pop("cantidad", None)
+            q.pop("cantidad_personas", None)
             q["_grupo"] = str(p.get("nombre") or f"Grupo {i + 1}")
             if cantidad > 1:
                 q["nombre"] = f"{p.get('nombre', 'Persona')} ({i + 1}/{cantidad})"
@@ -174,6 +178,7 @@ def _resolver_punto(
     lon = datos.get("lon", datos.get("longitud", datos.get("lng")))
     texto = (
         datos.get("direccion")
+        or datos.get("direccion_referencia")
         or datos.get("referencia")
         or datos.get("texto")
         or datos.get("nombre")
@@ -433,8 +438,9 @@ def _plan_evacuacion(
         "completo_km": None,
         "completo_cruza_cotopaxi": None,
         "seguro_km": round(distancia_total_m / 1000.0, 3),
-        "seguro_cruza_cotopaxi": route_crosses_threat(
-            seguro, ruta_segura, red.threat
+        "seguro_cruza_cotopaxi": (
+            route_crosses_threat(seguro, ruta_segura, red.threat)
+            or route_crosses_threat(completo, acceso.pre_path, red.threat)
         ),
         "desvio_km": None,
         "filtro": "properties.nam == 'Cotopaxi'",
@@ -603,6 +609,7 @@ def _plan_brigada(
         telefono = str(datos.get("telefono") or "")
         direccion = str(
             datos.get("direccion")
+            or datos.get("direccion_referencia")
             or datos.get("referencia")
             or datos.get("texto")
             or ""
@@ -859,7 +866,13 @@ def _plan_brigada(
         rutas_por_tramo.append(tramo_retorno)
         ruta_nodos.extend(tramo_retorno[1:])
 
-        distancia_viaje_m = sum(path_length(seguro, t) for t in rutas_por_tramo)
+        distancia_salida_m = sum(
+            parada.access.pre_length for parada in paradas
+        )
+        distancia_viaje_m = (
+            sum(path_length(seguro, t) for t in rutas_por_tramo)
+            + distancia_salida_m
+        )
         retorno_m = path_length(seguro, tramo_retorno)
         conduccion_min = sum(
             path_time_minutes(seguro, t) for t in rutas_por_tramo
@@ -936,6 +949,9 @@ def _plan_brigada(
                 "abordaje_min": round(plan.tiempo_abordaje_min, 1),
                 "salida_zona_min": round(
                     sum(t["minutos"] for t in plan.pre_tramos), 1
+                ),
+                "salida_zona_m": round(
+                    sum(t["metros"] for t in plan.pre_tramos), 1
                 ),
                 "tiempo_total_min": round(plan.tiempo_total_min, 1),
                 "tsp": plan.comparacion_tsp,
