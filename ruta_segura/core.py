@@ -74,8 +74,7 @@ BRIGADE_BASE_LON = -78.470290
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 NOMINATIM_USER_AGENT = (
-    "RutaSeguraAcademico/1.0 (proyecto academico semillero; "
-    "contacto: equipo5-rutasegura@example.org)"
+    "RutaSeguraAcademico/1.0 (https://github.com/wblade-jg/Ruta_Segura)"
 )
 NOMINATIM_MIN_INTERVAL_S = 1.1
 NOMINATIM_TIMEOUT_S = 30
@@ -156,6 +155,7 @@ class GeocodeResult:
     candidates: list[dict[str, Any]] = field(default_factory=list)
     within_bbox: bool = True
     within_threat: Optional[bool] = None
+    http_status: Optional[int] = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa el resultado de geocodificación a un diccionario."""
@@ -173,6 +173,7 @@ class GeocodeResult:
             "candidates": self.candidates,
             "within_bbox": self.within_bbox,
             "within_threat": self.within_threat,
+            "http_status": self.http_status,
         }
 
     def __str__(self) -> str:

@@ -103,6 +103,7 @@ Códigos (`routing.py`):
 |---|---|
 | `datos_incompletos` | `a_pie` no se pudo determinar. |
 | `geocodificacion` | No se pudo ubicar el origen. |
+| `nominatim_no_disponible` | Falló el servicio de ubicación. El código HTTP, si existe, queda en `detalles[].estado_http`. |
 | `desambiguacion` | Varios lugares parecidos; incluye `candidatos` (`nombre`, `lat`, `lon`, `fuente`). |
 | `sin_cupo` | No hay puntos seguros con cupo dentro del área. |
 | `sin_ruta` | No existe camino seguro desde el origen a ningún destino. |
@@ -200,6 +201,7 @@ Notas:
 
 Mismos campos base. Códigos: `personas_faltantes`, `vehiculo_invalido`,
 `geocodificacion` (con `detalles: [{nombre, error, mensaje, candidatos?}]`),
+`nominatim_no_disponible` (incluye `detalles[].estado_http` si hubo respuesta HTTP),
 `sin_cupo`, `sin_ruta`.
 
 ---
@@ -223,6 +225,7 @@ GeocodeResult(
     candidatos: list[dict] = [],
     dentro_bbox: bool = True,
     dentro_amenaza: bool | None = None,
+    http_status: int | None = None,
 )
 ```
 
@@ -326,7 +329,7 @@ Cascada: coordenadas directas → Chroma → catálogo/caché → Nominatim acot
 `fuente` posibles: `coordenadas_directas`, `chroma_lugares`,
 `catalogo_local`, `cache_geocodificacion`, `nominatim`, y en fallo
 `sin_resultado`, `fuera_bbox`, `validacion_espacial`, `sin_red`,
-`nominatim_sin_resultado`, `desambiguacion`, `datos_incompletos`,
+`nominatim_sin_resultado`, `nominatim_no_disponible`, `desambiguacion`, `datos_incompletos`,
 `datos_invalidos`.
 
 `permitir_red` sobrescribe `usar_red` del constructor en ambas direcciones.
@@ -371,7 +374,8 @@ buscar(texto, limite=5) -> list[dict]
 - Rate limit global de **1.1 s** entre peticiones.
 - Parámetros: `format=jsonv2`, `addressdetails=1`, `countrycodes=ec`,
   `viewbox=VIEWBOX`, `bounded=1`, `accept-language=es`.
-- Errores en `ultimo_error`; devuelve `[]` en fallo.
+- Devuelve `[]` tanto en fallo como cuando no hay coincidencias. En fallo,
+  `last_error` indica la causa y `last_http_status` conserva el estado HTTP si existe.
 
 ---
 

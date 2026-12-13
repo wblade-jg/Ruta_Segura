@@ -193,6 +193,8 @@ Cascada: coordenadas directas → Chroma (si el orquestador inyecta un
   “barrio”, “calle” y “avenida”.
 - Si no hay resultado dentro del `viewbox`, se pide una referencia más
   específica; nunca se inventan coordenadas.
+- Si Nominatim rechaza la consulta o no está disponible, se muestra un aviso
+  del servicio y el código HTTP, si existe, queda en la traza de la herramienta.
 
 Chroma se consulta mediante el adaptador `ChromaPlaceIndex`; el orquestador
 decide cómo construir la colección y pasa el índice:

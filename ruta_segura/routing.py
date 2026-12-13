@@ -88,11 +88,16 @@ def _create_geocoder(*, use_network: bool = True) -> Geocoder:
 # ---------------------------------------------------------------------------
 def _geocode_error_detail(name: str, geo: GeocodeResult) -> dict[str, Any]:
     """Construye el detalle estructurado de un error de geocodificación."""
+    code = "desambiguacion" if geo.needs_disambiguation else "geocodificacion"
+    if geo.source == "nominatim_no_disponible":
+        code = geo.source
     detail: dict[str, Any] = {
         "nombre": name,
-        "error": "desambiguacion" if geo.needs_disambiguation else "geocodificacion",
+        "error": code,
         "mensaje": geo.message,
     }
+    if geo.http_status is not None:
+        detail["estado_http"] = geo.http_status
     if geo.candidates:
         detail["candidatos"] = [
             {
@@ -408,13 +413,18 @@ def plan_evacuation(
         label = (
             origin if isinstance(origin, str) else origin.get("nombre", "origen")
         )
+        detail = _geocode_error_detail(str(label), geo_result)
+        if detail["error"] == "nominatim_no_disponible":
+            return tool_error(
+                "ruta_evacuacion", detail["error"], detail["mensaje"], detalles=[detail]
+            )
         payload = tool_error(
             "ruta_evacuacion",
-            "desambiguacion" if geo_result.needs_disambiguation else "geocodificacion",
+            detail["error"],
             f"No pude ubicar «{label}»: {geo_result.message}",
         )
-        if geo_result.candidates:
-            payload["candidatos"] = _geocode_error_detail(str(label), geo_result)["candidatos"]
+        if "candidatos" in detail:
+            payload["candidatos"] = detail["candidatos"]
         return payload
 
     assert geo_result.lat is not None and geo_result.lon is not None
@@ -703,7 +713,12 @@ def plan_brigade(
         geo_input = dict(data) if has_coords else {"direccion": address}
         geo = _resolve_point(geocoder, geo_input, use_network=use_network)
         if not geo.ok:
-            errors.append(_geocode_error_detail(name, geo))
+            detail = _geocode_error_detail(name, geo)
+            errors.append(detail)
+            if detail["error"] == "nominatim_no_disponible":
+                return tool_error(
+                    "ruta_brigada", detail["error"], detail["mensaje"], detalles=errors
+                )
             continue
         assert geo.lat is not None and geo.lon is not None
         resolved_people.append(

@@ -431,6 +431,7 @@ class NominatimClient:
         self.interval_s = interval_s
         self.timeout_s = timeout_s
         self.last_error = ""
+        self.last_http_status: Optional[int] = None
 
     @classmethod
     def _wait_turn(cls, interval_s: float) -> None:
@@ -444,6 +445,8 @@ class NominatimClient:
 
     def search(self, text: str, limit: int = 5) -> list[dict[str, Any]]:
         """Consulta Nominatim acotado al ``viewbox`` de Los Chillos."""
+        self.last_error = ""
+        self.last_http_status = None
         self._wait_turn(self.interval_s)
         params = {
             "q": text,
@@ -465,11 +468,13 @@ class NominatimClient:
             resp.raise_for_status()
             data = resp.json()
             if not isinstance(data, list):
+                self.last_error = "Formato inesperado en la respuesta de Nominatim."
                 return []
-            self.last_error = ""
             return data
         except (requests.RequestException, ValueError) as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, requests.HTTPError) and exc.response is not None:
+                self.last_http_status = exc.response.status_code
             return []
 
 
@@ -724,6 +729,13 @@ class Geocoder:
 
         for variant in variants:
             results = self.nominatim.search(variant)
+            if self.nominatim.last_error:
+                return GeocodeResult(
+                    ok=False,
+                    source="nominatim_no_disponible",
+                    message="El servicio de ubicación no está disponible en este momento.",
+                    http_status=self.nominatim.last_http_status,
+                )
             candidates = self._nominatim_candidates(results, text)
             if not candidates:
                 continue
@@ -757,14 +769,9 @@ class Geocoder:
             ok=False,
             source="nominatim_sin_resultado",
             message=(
-                f"Nominatim no encontró «{text}» dentro del viewbox del valle. "
+                f"No encontré «{text}» en la zona del ejercicio. "
                 "Indica el sector y una calle o punto de referencia más "
                 "conocido. No se inventaron coordenadas."
-                + (
-                    f" (detalle: {self.nominatim.last_error})"
-                    if self.nominatim.last_error
-                    else ""
-                )
             ),
         )
 
