@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import re
 import sys
 from dataclasses import dataclass
@@ -32,14 +31,15 @@ from typing import Any, Iterable, Sequence
 
 from langchain_core.tools import tool
 
+from ruta_segura.core import json_compacto
+
+from .chroma_utils import ChromaSpec, ColeccionCache, construir_coleccion
 from .config import (
     BASE_CONOCIMIENTO,
     CHROMA_NORMATIVA_DIR,
     COLECCION_NORMATIVA,
     TOP_K_NORMATIVA,
     ConfiguracionError,
-    crear_cliente_chroma,
-    crear_embeddings,
 )
 
 # ---------------------------------------------------------------------------
@@ -194,58 +194,8 @@ def _documentos(secciones: Sequence[SeccionNormativa]) -> list[Any]:
 # ---------------------------------------------------------------------------
 # Colección Chroma
 # ---------------------------------------------------------------------------
-def _ruta_manifiesto(directorio: Path | str) -> Path:
-    return Path(directorio) / NOMBRE_MANIFIESTO
-
-
-def _leer_manifiesto(directorio: Path | str) -> dict[str, Any]:
-    ruta = _ruta_manifiesto(directorio)
-    try:
-        return json.loads(ruta.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def _guardar_manifiesto(
-    directorio: Path | str, huella: str, total: int, modelo: str
-) -> None:
-    ruta = _ruta_manifiesto(directorio)
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    datos = {
-        "version_chunker": VERSION_CHUNKER,
-        "huella": huella,
-        "total": total,
-        "coleccion": COLECCION_NORMATIVA,
-        "metrica": "cosine",
-        "modelo_embeddings": modelo,
-    }
-    ruta.write_text(
-        json.dumps(datos, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-
-
-def _modelo_embeddings(embeddings: Any) -> str:
-    """Identifica el modelo de embeddings para invalidar colecciones obsoletas."""
-    return str(getattr(embeddings, "model", type(embeddings).__name__))
-
-
-def _abrir_coleccion(cliente: Any, embeddings: Any) -> Any:
-    """Abre la colección existente (o la crea vacía) con métrica coseno."""
-    from langchain_chroma import Chroma
-
-    return Chroma(
-        collection_name=COLECCION_NORMATIVA,
-        embedding_function=embeddings,
-        client=cliente,
-        collection_metadata={"hnsw:space": "cosine"},
-    )
-
-
-def _borrar_coleccion(cliente: Any) -> None:
-    try:
-        cliente.delete_collection(COLECCION_NORMATIVA)
-    except Exception:  # no existía: Chroma lanza errores distintos por versión
-        pass
+_SPEC = ChromaSpec(COLECCION_NORMATIVA, NOMBRE_MANIFIESTO, VERSION_CHUNKER)
+_CACHE = ColeccionCache()
 
 
 def construir_coleccion_normativa(
@@ -268,75 +218,38 @@ def construir_coleccion_normativa(
     Returns:
         Un ``langchain_chroma.Chroma`` listo para consultar.
     """
-    from langchain_chroma import Chroma
-
     corpus = list(secciones) if secciones is not None else cargar_secciones()
-    if not corpus:
-        raise ValueError(
+    return construir_coleccion(
+        spec=_SPEC,
+        corpus=corpus,
+        ids=[seccion.chunk_id for seccion in corpus],
+        documentos=lambda: _documentos(corpus),
+        huella=huella_corpus(corpus),
+        mensaje_vacio=(
             "No se encontraron secciones en base_conocimiento/*.txt. "
             "Revisa que los documentos existan."
-        )
-
-    if embeddings is None:
-        embeddings = crear_embeddings()
-
-    propio = cliente is None
-    if propio:
-        cliente = crear_cliente_chroma(directorio)
-        manifiesto = _leer_manifiesto(directorio)
-        modelo = _modelo_embeddings(embeddings)
-        if (
-            not forzar
-            and manifiesto.get("huella") == huella_corpus(corpus)
-            and manifiesto.get("modelo_embeddings") == modelo
-        ):
-            existente = _abrir_coleccion(cliente, embeddings)
-            if existente._collection.count() == len(corpus):
-                return existente
-
-    _borrar_coleccion(cliente)
-    documentos = _documentos(corpus)
-    identificadores = [seccion.chunk_id for seccion in corpus]
-    coleccion = Chroma.from_documents(
-        documents=documentos,
-        embedding=embeddings,
-        ids=identificadores,
-        collection_name=COLECCION_NORMATIVA,
-        client=cliente,
-        collection_metadata={"hnsw:space": "cosine"},
+        ),
+        forzar=forzar,
+        embeddings=embeddings,
+        cliente=cliente,
+        directorio=directorio,
     )
-    if propio:
-        _guardar_manifiesto(
-            directorio,
-            huella_corpus(corpus),
-            len(corpus),
-            _modelo_embeddings(embeddings),
-        )
-    return coleccion
-
-
-_COLECCION_ACTUAL: Any | None = None
 
 
 def obtener_coleccion(*, recargar: bool = False) -> Any:
     """Devuelve la colección persistente, construyéndola la primera vez."""
-    global _COLECCION_ACTUAL
-    if _COLECCION_ACTUAL is None or recargar:
-        _COLECCION_ACTUAL = construir_coleccion_normativa()
-    return _COLECCION_ACTUAL
+    return _CACHE.obtener(construir_coleccion_normativa, recargar=recargar)
 
 
 def reiniciar_cache() -> None:
     """Olvida la colección en memoria (útil para pruebas y reconstrucciones)."""
-    global _COLECCION_ACTUAL
-    _COLECCION_ACTUAL = None
+    _CACHE.reiniciar()
 
 
 # ---------------------------------------------------------------------------
 # Búsqueda y tool
 # ---------------------------------------------------------------------------
-def _json(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+_json = json_compacto
 
 
 def buscar_normativa(

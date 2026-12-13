@@ -23,8 +23,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
-import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,17 +30,23 @@ from typing import Any, Iterable, Sequence
 
 from langchain_core.tools import tool
 
-from ruta_segura.core import AMBIGUEDAD_METROS, leer_fichas_puntos_seguros
-from ruta_segura.geocoding import ChromaPlaceIndex, normalizar
+from ruta_segura.core import (
+    AMBIGUEDAD_METROS,
+    distancia_m,
+    error_tool,
+    json_compacto,
+    leer_fichas_puntos_seguros,
+    normalizar,
+)
+from ruta_segura.geocoding import ChromaPlaceIndex
 
+from .chroma_utils import ChromaSpec, ColeccionCache, construir_coleccion
 from .config import (
     CHROMA_LUGARES_DIR,
     COLECCION_LUGARES,
     FICHAS_PUNTOS_SEGUROS,
     TOP_K_LUGARES,
     ConfiguracionError,
-    crear_cliente_chroma,
-    crear_embeddings,
 )
 
 # ---------------------------------------------------------------------------
@@ -58,11 +62,13 @@ MENSAJE_RECONSTRUIR = (
 )
 
 DESCRIPCION_TOOL = (
-    "Busca puntos seguros y lugares del Valle de los Chillos en la colección "
-    "de fichas. Devuelve el ID, nombre, dirección, capacidad, latitud, "
-    "longitud y similitud de cada candidato. Si dos resultados son parecidos, "
-    "devuelve necesita_desambiguacion=true y debes preguntar al usuario cuál "
-    "elige; nunca inventes un lugar ni sus coordenadas."
+    "Busca puntos seguros y albergues del Valle de los Chillos en la colección "
+    "de fichas oficiales (no sirve para geocodificar direcciones o puntos de "
+    "partida del usuario; para eso usa ruta_evacuacion). Devuelve el ID, "
+    "nombre, dirección, capacidad, latitud, longitud y similitud de cada "
+    "candidato. Si dos resultados son parecidos, devuelve "
+    "necesita_desambiguacion=true y debes preguntar al usuario cuál elige; nunca "
+    "inventes un lugar ni sus coordenadas."
 )
 
 # Artículos y palabras de relleno que no distinguen un lugar de otro.
@@ -193,58 +199,8 @@ def _documentos(fichas: Sequence[FichaLugar]) -> list[Any]:
 # ---------------------------------------------------------------------------
 # Colección Chroma
 # ---------------------------------------------------------------------------
-def _ruta_manifiesto(directorio: Path | str) -> Path:
-    return Path(directorio) / NOMBRE_MANIFIESTO
-
-
-def _leer_manifiesto(directorio: Path | str) -> dict[str, Any]:
-    ruta = _ruta_manifiesto(directorio)
-    try:
-        return json.loads(ruta.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def _guardar_manifiesto(
-    directorio: Path | str, huella: str, total: int, modelo: str
-) -> None:
-    ruta = _ruta_manifiesto(directorio)
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    datos = {
-        "version_chunker": VERSION_CHUNKER,
-        "huella": huella,
-        "total": total,
-        "coleccion": COLECCION_LUGARES,
-        "metrica": "cosine",
-        "modelo_embeddings": modelo,
-    }
-    ruta.write_text(
-        json.dumps(datos, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-
-
-def _modelo_embeddings(embeddings: Any) -> str:
-    """Identifica el modelo de embeddings para invalidar colecciones obsoletas."""
-    return str(getattr(embeddings, "model", type(embeddings).__name__))
-
-
-def _abrir_coleccion(cliente: Any, embeddings: Any) -> Any:
-    """Abre la colección existente (o la crea vacía) con métrica coseno."""
-    from langchain_chroma import Chroma
-
-    return Chroma(
-        collection_name=COLECCION_LUGARES,
-        embedding_function=embeddings,
-        client=cliente,
-        collection_metadata={"hnsw:space": "cosine"},
-    )
-
-
-def _borrar_coleccion(cliente: Any) -> None:
-    try:
-        cliente.delete_collection(COLECCION_LUGARES)
-    except Exception:  # no existía: Chroma lanza errores distintos por versión
-        pass
+_SPEC = ChromaSpec(COLECCION_LUGARES, NOMBRE_MANIFIESTO, VERSION_CHUNKER)
+_CACHE = ColeccionCache()
 
 
 def construir_coleccion_lugares(
@@ -267,95 +223,42 @@ def construir_coleccion_lugares(
     Returns:
         Un ``langchain_chroma.Chroma`` listo para consultar.
     """
-    from langchain_chroma import Chroma
-
     corpus = list(fichas) if fichas is not None else cargar_fichas()
-    if not corpus:
-        raise ValueError(
+    return construir_coleccion(
+        spec=_SPEC,
+        corpus=corpus,
+        ids=[ficha.id for ficha in corpus],
+        documentos=lambda: _documentos(corpus),
+        huella=huella_corpus(corpus),
+        mensaje_vacio=(
             "No se encontraron fichas en datos_mapa/fichas_puntos_seguros.txt. "
             "Revisa que el archivo exista."
-        )
-
-    if embeddings is None:
-        embeddings = crear_embeddings()
-
-    propio = cliente is None
-    if propio:
-        cliente = crear_cliente_chroma(directorio)
-        manifiesto = _leer_manifiesto(directorio)
-        modelo = _modelo_embeddings(embeddings)
-        if (
-            not forzar
-            and manifiesto.get("huella") == huella_corpus(corpus)
-            and manifiesto.get("modelo_embeddings") == modelo
-        ):
-            existente = _abrir_coleccion(cliente, embeddings)
-            if existente._collection.count() == len(corpus):
-                return existente
-
-    _borrar_coleccion(cliente)
-    documentos = _documentos(corpus)
-    identificadores = [ficha.id for ficha in corpus]
-    coleccion = Chroma.from_documents(
-        documents=documentos,
-        embedding=embeddings,
-        ids=identificadores,
-        collection_name=COLECCION_LUGARES,
-        client=cliente,
-        collection_metadata={"hnsw:space": "cosine"},
+        ),
+        forzar=forzar,
+        embeddings=embeddings,
+        cliente=cliente,
+        directorio=directorio,
     )
-    if propio:
-        _guardar_manifiesto(
-            directorio,
-            huella_corpus(corpus),
-            len(corpus),
-            _modelo_embeddings(embeddings),
-        )
-    return coleccion
-
-
-_COLECCION_ACTUAL: Any | None = None
 
 
 def obtener_coleccion(*, recargar: bool = False) -> Any:
     """Devuelve la colección persistente, construyéndola la primera vez."""
-    global _COLECCION_ACTUAL
-    if _COLECCION_ACTUAL is None or recargar:
-        _COLECCION_ACTUAL = construir_coleccion_lugares()
-    return _COLECCION_ACTUAL
+    return _CACHE.obtener(construir_coleccion_lugares, recargar=recargar)
 
 
 def reiniciar_cache() -> None:
     """Olvida la colección en memoria (útil para pruebas y reconstrucciones)."""
-    global _COLECCION_ACTUAL
-    _COLECCION_ACTUAL = None
+    _CACHE.reiniciar()
 
 
 # ---------------------------------------------------------------------------
 # Búsqueda y desambiguación
 # ---------------------------------------------------------------------------
-def _json(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+_json = json_compacto
 
 
 def _error(code: str, mensaje: str, **extra: Any) -> dict[str, Any]:
-    return {
-        "ok": False,
-        "tool": "buscar_lugar",
-        "error": code,
-        "mensaje": mensaje,
-        **extra,
-    }
-
-
-def _distancia_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Distancia haversine aproximada en metros."""
-    radio = 6_371_000.0
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp = p2 - p1
-    dl = math.radians(lon2 - lon1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * radio * math.asin(min(1.0, math.sqrt(a)))
+    return error_tool("buscar_lugar", code, mensaje, **extra)
 
 
 def _candidato(documento: Any, distancia: float) -> dict[str, Any]:
@@ -380,7 +283,7 @@ def _necesita_desambiguacion(candidatos: Sequence[dict[str, Any]]) -> bool:
     primero, segundo = candidatos[0], candidatos[1]
     if primero["similitud"] - segundo["similitud"] > UMBRAL_EMPATE:
         return False
-    return _distancia_m(
+    return distancia_m(
         primero["lat"], primero["lon"], segundo["lat"], segundo["lon"]
     ) > AMBIGUEDAD_METROS
 

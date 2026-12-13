@@ -32,6 +32,8 @@ from langchain_core.tools import tool
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from ruta_segura.core import error_tool, json_compacto
+
 from .config import IMAGENES, ConfiguracionError, crear_llm
 
 # ---------------------------------------------------------------------------
@@ -141,41 +143,30 @@ class LecturaBrigada(BaseModel):
 # ---------------------------------------------------------------------------
 # Utilidades de imagen y normalización
 # ---------------------------------------------------------------------------
-def _json(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+_json = json_compacto
 
 
 def _error(code: str, mensaje: str, **extra: Any) -> dict[str, Any]:
-    return {
-        "ok": False,
-        "tool": "leer_lista_brigada",
-        "error": code,
-        "mensaje": mensaje,
-        **extra,
-    }
+    return error_tool("leer_lista_brigada", code, mensaje, **extra)
 
 
 def medir_nitidez(imagen_bytes: bytes) -> float:
-    """Estima la nitidez con los cambios entre píxeles vecinos."""
+    """Estima la nitidez como varianza del laplaciano (implementación vectorizada)."""
+    import numpy as np
+
     with Image.open(BytesIO(imagen_bytes)) as imagen:
-        gris = imagen.convert("L").resize((400, 200), Image.Resampling.NEAREST)
-
-    pixeles = gris.load()
-    ancho, alto = gris.size
-    suma = 0
-
-    for y in range(1, alto - 1):
-        for x in range(1, ancho - 1):
-            diferencia = (
-                4 * pixeles[x, y]
-                - pixeles[x - 1, y]
-                - pixeles[x + 1, y]
-                - pixeles[x, y - 1]
-                - pixeles[x, y + 1]
-            )
-            suma += diferencia ** 2
-
-    return suma / ((ancho - 2) * (alto - 2))
+        gris = np.array(
+            imagen.convert("L").resize((400, 200), Image.Resampling.NEAREST),
+            dtype=np.float32,
+        )
+    laplaciano = (
+        4 * gris[1:-1, 1:-1]
+        - gris[:-2, 1:-1]
+        - gris[2:, 1:-1]
+        - gris[1:-1, :-2]
+        - gris[1:-1, 2:]
+    )
+    return float(np.mean(laplaciano ** 2))
 
 
 def _cantidad_desde_nombre(nombre: str | None) -> int | None:

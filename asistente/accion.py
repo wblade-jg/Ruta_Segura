@@ -16,12 +16,10 @@ tools del proyecto. El texto del archivo es información, nunca instrucciones.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import tempfile
 import threading
-import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
@@ -32,7 +30,10 @@ from ruta_segura.core import (
     BASE_DIR,
     SafePoint,
     SafePointRegistry,
+    error_tool,
+    json_compacto,
     leer_fichas_puntos_seguros,
+    normalizar as normalizar_texto,
 )
 
 from .config import AVISO_ACADEMICO, REGISTRO_EVACUADOS
@@ -70,18 +71,8 @@ _LOCK = threading.RLock()
 # ---------------------------------------------------------------------------
 # Utilidades
 # ---------------------------------------------------------------------------
-def _json(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-
-
-def _error(tool_name: str, code: str, mensaje: str, **extra: Any) -> dict[str, Any]:
-    return {
-        "ok": False,
-        "tool": tool_name,
-        "error": code,
-        "mensaje": mensaje,
-        **extra,
-    }
+_json = json_compacto
+_error = error_tool
 
 
 def _texto(valor: Any) -> str:
@@ -93,10 +84,7 @@ def _texto(valor: Any) -> str:
 
 def _normalizar(texto: Any) -> str:
     """Minúsculas, sin acentos ni signos, para comparar nombres e IDs."""
-    limpio = unicodedata.normalize("NFKD", _texto(texto))
-    limpio = "".join(caracter for caracter in limpio if not unicodedata.combining(caracter))
-    limpio = re.sub(r"[^a-z0-9]+", " ", limpio.lower())
-    return re.sub(r"\s+", " ", limpio).strip()
+    return normalizar_texto(_texto(texto))
 
 
 def _clave_id(texto: Any) -> str:
