@@ -1,5 +1,19 @@
-# Ruta Segura — asistente de evacuación y brigadas
+# Ruta Segura — Asistente de evacuación y brigadas
 
+**Proyecto Final 2026 — Semillero de Inteligencia Artificial**
+
+**Equipo 5 - Empresa asignada: Ruta Segura**
+
+## Integrantes
+
+- Edison Julian Garzon Alvarez
+- Freddy Josue Bajaña Fuentes
+- Benjamin Gustavo Espinoza Ruiz
+- Aizy Gina Vera Cuesta
+
+## Video de presentación
+
+[Ver video de presentación y demostración del proyecto](URL_DEL_VIDEO)
 > ⚠️ **Ejercicio académico.** Simulación de una alerta de lahares. No reemplaza
 > los canales ni protocolos oficiales (SGR, Municipio de Quito, ECU 911).
 
@@ -30,35 +44,71 @@ Streamlit (`app.py`) y el aviso académico aparece en la interfaz y en cada mapa
 
 ## 2. Instalación
 
+Crear y activar el entorno virtual e instalar las dependencias:
+
+### Linux / macOS (Bash)
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+### Windows (PowerShell)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
 `requirements.txt` es el archivo oficial del proyecto completo: incluye el motor
 de rutas, LangChain, Gemini, **Chroma** (dependencia obligatoria), Streamlit,
 `python-dotenv` y Pillow.
 
-Configura la API key antes de ejecutar el asistente:
+### Configuración de la API key
+
+Configura la API key antes de ejecutar el asistente.
+
+**Linux / macOS:**
 
 ```bash
 cp .env.example .env
-# edita .env y asigna tu GOOGLE_API_KEY de https://aistudio.google.com/app/apikey
-streamlit run app.py
 ```
+
+**Windows (PowerShell):**
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Edita el archivo `.env` y asigna tu `GOOGLE_API_KEY`, que puedes obtener en:
+https://aistudio.google.com/app/apikey
 
 Sin `.env`, la interfaz explica cómo crear el archivo y obtener la clave.
 `.env` está en `.gitignore`; nunca lo subas al repositorio.
 
+### Preparación de las colecciones Chroma
+
 Antes de la primera conversación puedes construir las dos colecciones Chroma
-(requiere red y `GOOGLE_API_KEY`):
+(requiere conexión a internet y `GOOGLE_API_KEY`):
 
 ```bash
 python -m asistente.normativa --reconstruir
 python -m asistente.lugares --reconstruir
 ```
 
+### Ejecución de la aplicación
+
+Con el entorno virtual activado, ejecutar el siguiente comando,
+válido tanto para Linux/macOS como para Windows:
+
+```bash
+python -m streamlit run app.py
+```
+
+La aplicación estará disponible normalmente en:
+http://localhost:8501
 ## 3. Uso desde el agente
 
 ```python
