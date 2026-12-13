@@ -189,13 +189,16 @@ Leer `CONTRATOS.md` antes de tocar `ruta_segura/`. Resumen:
 - No modificar `base_conocimiento/`: es la base de evaluación.
 - No subir `.env`, claves, datos personales reales ni `.venv`.
 
-### Bugs conocidos a corregir
+### Bugs resueltos
 
-- `Geocoder.resolver(..., permitir_red=False)` no aplica el override.
-- La distancia de brigada omite el `pre_path` de personas dentro de Cotopaxi.
-- `seguro_cruza_cotopaxi` no considera el tramo de salida si el origen está
-  dentro de la zona.
-- `ruta_brigada` no acepta los alias del multimodal.
+Los tres bugs documentados aquí están corregidos en el código actual:
+
+- `Geocoder.resolver(..., permitir_red=False)` aplica correctamente el override:
+  `_resolver_punto` pasa `permitir_red=usar_red` en todos sus caminos.
+- La distancia de brigada incluye el `pre_path` de personas dentro de Cotopaxi
+  (campo `pre_tramos` en `TripPlan`).
+- `seguro_cruza_cotopaxi` evalúa tanto `ruta_segura` como `acceso.pre_path`.
+- `ruta_brigada` acepta `direccion_referencia` y `cantidad_personas` directamente.
 
 ## 7. Convenciones de código
 
