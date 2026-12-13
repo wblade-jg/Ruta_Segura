@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "descripcion": "Catálogo local de referencias del Valle de los Chillos para la cascada de geocodificación. No modifica las fichas oficiales; complementa los puntos de partida que no existen en fichas_puntos_seguros.txt.",
+  "fuentes": [
+    "OpenStreetMap (consultas verificadas el 10/12/2026)",
+    "Geoportal del Municipio de Quito (mercado_feria_plataforma_p)",
+    "Especificación técnica SPEC_TOOL_UBICACION_Y_RUTAS.md"
+  ],
+  "lugares": [
+    {
+      "id": "LOC-MERCADO-CONOCOTO",
+      "nombre": "Mercado de Conocoto",
+      "aliases": [
+        "mercado conocoto",
+        "mercado municipal conocoto",
+        "mercado y feria municipal conocoto",
+        "feria de conocoto",
+        "junto al mercado de conocoto",
+        "mercado de conocoto, conocoto"
+      ],
+      "lat": -0.2976612,
+      "lon": -78.4802209,
+      "sector": "Conocoto",
+      "tipo": "mercado",
+      "fuente": "OpenStreetMap way 429381046",
+      "notas": "Coordenada OSM a ~15 m de la capa oficial mercado_feria_plataforma_p (-0.297524, -78.480240)."
+    },
+    {
+      "id": "LOC-ILALO-RIO-SAN-PEDRO",
+      "nombre": "Av. Ilaló y río San Pedro",
+      "aliases": [
+        "av ilalo y rio san pedro",
+        "avenida ilalo y rio san pedro",
+        "ilalo rio san pedro",
+        "ilalo y rio san pedro",
+        "puente ilalo rio san pedro"
+      ],
+      "lat": -0.3015,
+      "lon": -78.4625,
+      "sector": "Conocoto",
+      "tipo": "interseccion",
+      "fuente": "OpenStreetMap (intersección aproximada Avenida Ilaló / Río San Pedro)",
+      "aproximado": true,
+      "notas": "Punto de control: cae junto al cauce del río San Pedro y el nodo más cercano del grafo queda dentro de la zona Cotopaxi. La tool debe iniciar la ruta saliendo de la zona."
+    },
+    {
+      "id": "LOC-SAN-RAFAEL",
+      "nombre": "San Rafael (sector)",
+      "aliases": [
+        "san rafael",
+        "san rafael cerca del puente",
+        "san rafael, cerca del puente",
+        "san rafael sangolqui",
+        "san rafael rumiñahui"
+      ],
+      "lat": -0.3094053,
+      "lon": -78.4557658,
+      "sector": "San Rafael",
+      "tipo": "sector",
+      "fuente": "OpenStreetMap node 358086921",
+      "notas": "Referencia de sector para la lista de brigada. La ruta segura rodea la zona de amenaza y se compara con la ruta sin filtro."
+    },
+    {
+      "id": "LOC-CAPELO",
+      "nombre": "Capelo (sector)",
+      "aliases": [
+        "capelo",
+        "capelo junto a la quebrada",
+        "capelo, junto a la quebrada",
+        "capelo sangolqui"
+      ],
+      "lat": -0.3147466,
+      "lon": -78.4600775,
+      "sector": "Capelo",
+      "tipo": "sector",
+      "fuente": "OpenStreetMap node 7123473997",
+      "notas": "Coordenada usada en la especificación: -0.314747, -78.460077."
+    },
+    {
+      "id": "LOC-SELVA-ALEGRE",
+      "nombre": "Barrio Selva Alegre",
+      "aliases": [
+        "selva alegre",
+        "sangolqui barrio selva alegre",
+        "sangolqui, barrio selva alegre",
+        "barrio selva alegre sangolqui"
+      ],
+      "lat": -0.341924,
+      "lon": -78.433161,
+      "sector": "Sangolquí",
+      "tipo": "barrio",
+      "fuente": "OpenStreetMap (aristas named 'Selva Alegre' del grafo walk)",
+      "notas": "Centroide de las aristas 'Selva Alegre' del grafo de Los Chillos."
+    },
+    {
+      "id": "LOC-EL-TRIANGULO-ISLA-FLOREANA",
+      "nombre": "El Triángulo, calle Isla Floreana",
+      "aliases": [
+        "el triangulo isla floreana",
+        "el triangulo, calle isla floreana",
+        "isla floreana el triangulo",
+        "triangulo isla floreana"
+      ],
+      "lat": -0.30052,
+      "lon": -78.459239,
+      "sector": "El Triángulo",
+      "tipo": "calle",
+      "fuente": "OpenStreetMap way 80318473 (Isla Floreana, Conocoto)",
+      "notas": "La consulta sola 'Isla Floreana' es ambigua: existe otra vía homónima al norte, a ~5.9 km."
+    },
+    {
+      "id": "LOC-ISLA-FLOREANA-CONOCOTO",
+      "nombre": "Isla Floreana (Conocoto)",
+      "aliases": [
+        "isla floreana",
+        "isla floreana conocoto",
+        "calle isla floreana conocoto"
+      ],
+      "lat": -0.30052,
+      "lon": -78.459239,
+      "sector": "El Triángulo",
+      "tipo": "calle",
+      "fuente": "OpenStreetMap way 80318473",
+      "notas": "Candidato 1 para la desambiguación de 'Isla Floreana'."
+    },
+    {
+      "id": "LOC-ISLA-FLOREANA-NORTE",
+      "nombre": "Isla Floreana (norte)",
+      "aliases": [
+        "isla floreana",
+        "isla floreana norte",
+        "isla floreana quito",
+        "calle isla floreana norte"
+      ],
+      "lat": -0.252598,
+      "lon": -78.477809,
+      "sector": "Quito",
+      "tipo": "calle",
+      "fuente": "OpenStreetMap way 27408951",
+      "notas": "Candidato 2 para la desambiguación de 'Isla Floreana'; está ~5.9 km al norte del Triángulo."
+    },
+    {
+      "id": "LOC-CONOCOTO-CENTRO",
+      "nombre": "Conocoto (centro)",
+      "aliases": [
+        "conocoto",
+        "conocoto centro",
+        "centro de conocoto"
+      ],
+      "lat": -0.3010,
+      "lon": -78.4750,
+      "sector": "Conocoto",
+      "tipo": "sector",
+      "fuente": "OpenStreetMap (referencia de sector)",
+      "notas": "Punto de apoyo para consultas generales del sector."
+    },
+    {
+      "id": "LOC-SANGOLQUI-CENTRO",
+      "nombre": "Sangolquí (centro)",
+      "aliases": [
+        "sangolqui",
+        "sangolqui centro",
+        "centro de sangolqui"
+      ],
+      "lat": -0.3340,
+      "lon": -78.4520,
+      "sector": "Sangolquí",
+      "tipo": "sector",
+      "fuente": "OpenStreetMap (referencia de sector)",
+      "notas": "Punto de apoyo para consultas generales del sector."
+    },
+    {
+      "id": "LOC-PARQUE-LA-ARMENIA",
+      "nombre": "Parque la Armenia",
+      "aliases": [
+        "parque la armenia",
+        "la armenia",
+        "base de brigadas",
+        "base parque la armenia"
+      ],
+      "lat": -0.270168,
+      "lon": -78.470290,
+      "sector": "Conocoto",
+      "tipo": "punto seguro",
+      "fuente": "Geoportal de Quito / ficha PS-28",
+      "notas": "Base fija de las brigadas (PS-28)."
+    },
+    {
+      "id": "LOC-PARQUE-LA-MOYA",
+      "nombre": "Parque La Moya",
+      "aliases": [
+        "parque la moya",
+        "la moya"
+      ],
+      "lat": -0.300532,
+      "lon": -78.472477,
+      "sector": "Conocoto",
+      "tipo": "punto seguro",
+      "fuente": "Geoportal de Quito / ficha PS-11",
+      "notas": "Punto seguro PS-11."
+    },
+    {
+      "id": "LOC-PARQUE-METROPOLITANO-SUR",
+      "nombre": "Parque Metropolitano Sur",
+      "aliases": [
+        "parque metropolitano sur",
+        "metropolitano sur",
+        "el troje"
+      ],
+      "lat": -0.329165,
+      "lon": -78.516246,
+      "sector": "Quito",
+      "tipo": "punto seguro",
+      "fuente": "Geoportal de Quito / ficha PS-27",
+      "notas": "Punto seguro PS-27."
+    },
+    {
+      "id": "LOC-PLANTA-PUENGASI",
+      "nombre": "Planta de Tratamiento Puengasi",
+      "aliases": [
+        "planta de tratamiento puengasi",
+        "planta puengasi",
+        "puengasi"
+      ],
+      "lat": -0.238320,
+      "lon": -78.495285,
+      "sector": "Quito",
+      "tipo": "punto seguro",
+      "fuente": "Geoportal de Quito / ficha PS-12",
+      "notas": "Punto seguro PS-12."
+    }
+  ]
+}

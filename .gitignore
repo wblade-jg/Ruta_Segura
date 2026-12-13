@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+salidas/*.html
+salidas/estado_cupos.json
+registro_evacuados.txt
+imagenes/uploads/
+chroma_db/
+.env
+.streamlit/secrets.toml

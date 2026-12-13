@@ -1,0 +1,31 @@
+# Ruta Segura — dependencias oficiales del proyecto completo.
+# Motor de rutas + agentes (LangChain, Gemini, Chroma) + utilidades.
+#
+# Instalación:
+#   python3 -m venv .venv
+#   source .venv/bin/activate
+#   pip install -r requirements.txt
+
+# --- Motor de rutas -------------------------------------------------------
+osmnx>=2.0,<3
+networkx>=3.2,<4
+geopandas>=1.0,<2
+shapely>=2.0,<3
+folium>=0.19,<2
+pyproj>=3.6,<4
+requests>=2.31,<3
+numpy>=1.26,<3
+pandas>=2.0,<4
+scikit-learn>=1.3,<2
+scipy>=1.14,<2
+
+# --- Agentes, RAG y utilidades -------------------------------------------
+langchain>=1.0,<2
+langchain-google-genai>=4.0,<5
+langchain-chroma>=1.0,<2
+chromadb>=1.0,<2
+python-dotenv>=1.0,<2
+pillow>=11,<14
+
+# --- Interfaz web ---------------------------------------------------------
+streamlit>=1.40,<2

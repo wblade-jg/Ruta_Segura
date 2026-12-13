@@ -1,0 +1,86 @@
+"""Pruebas de los helpers de la interfaz Streamlit (sin navegador)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from langchain_core.messages import AIMessage, ToolMessage
+
+from asistente import ui
+
+
+def test_ultima_respuesta_extrae_texto_de_bloques() -> None:
+    resultado = {
+        "messages": [
+            AIMessage(
+                content=[
+                    {"type": "text", "text": "Primera parte."},
+                    {"type": "text", "text": "Segunda parte."},
+                ]
+            )
+        ]
+    }
+
+    assert ui.ultima_respuesta(resultado) == "Primera parte.\nSegunda parte."
+
+
+def test_extraer_mapa_toma_la_ultima_tool_con_ok() -> None:
+    mensajes = [
+        ToolMessage(
+            content=json.dumps({"ok": True, "mapa": "salidas/uno.html"}),
+            tool_call_id="1",
+        ),
+        AIMessage(content="Listo"),
+        ToolMessage(
+            content=json.dumps({"ok": True, "mapa": "salidas/dos.html"}),
+            tool_call_id="2",
+        ),
+    ]
+
+    assert ui.extraer_mapa(mensajes) == "salidas/dos.html"
+
+
+def test_extraer_mapa_ignora_errores_y_prosa() -> None:
+    mensajes = [
+        ToolMessage(
+            content=json.dumps({"ok": False, "error": "sin_cupo"}),
+            tool_call_id="1",
+        ),
+        AIMessage(content='{"ok": true, "mapa": "salidas/falso.html"}'),
+    ]
+
+    assert ui.extraer_mapa(mensajes) is None
+
+
+def test_guardar_imagen_subida_usa_carpeta_y_prefijo(tmp_path: Path) -> None:
+    ruta = ui.guardar_imagen_subida(
+        "mi lista (1).PNG",
+        b"contenido",
+        "ruta-segura/abc",
+        carpeta=tmp_path,
+    )
+
+    assert ruta.parent == tmp_path
+    assert ruta.name.startswith("ruta-segura_abc_")
+    assert ruta.suffix == ".png"
+    assert ruta.read_bytes() == b"contenido"
+
+
+def test_guardar_imagen_subida_rechaza_formato(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        ui.guardar_imagen_subida("lista.txt", b"x", "hilo", carpeta=tmp_path)
+
+
+def test_leer_mapa_html_solo_acepta_salidas(tmp_path: Path) -> None:
+    salidas = tmp_path / "salidas"
+    salidas.mkdir()
+    archivo = salidas / "mapa.html"
+    archivo.write_text("<html>ok</html>", encoding="utf-8")
+
+    assert ui.leer_mapa_html("salidas/mapa.html", base=tmp_path) == "<html>ok</html>"
+    assert ui.leer_mapa_html(archivo, base=tmp_path) == "<html>ok</html>"
+
+    with pytest.raises(ValueError):
+        ui.leer_mapa_html("datos_mapa/mapa.html", base=tmp_path)
