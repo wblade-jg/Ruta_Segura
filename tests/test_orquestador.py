@@ -40,6 +40,8 @@ def test_prompt_incluye_lugares_y_desambiguacion() -> None:
     assert "buscar_lugar" in PROMPT_SISTEMA
     assert "necesita_desambiguacion" in PROMPT_SISTEMA
     assert "¿cuál de estos?" in PROMPT_SISTEMA
+    assert "puntos seguros o albergues" in PROMPT_SISTEMA
+    assert "Nominatim" in PROMPT_SISTEMA
 
 
 def test_prompt_incluye_few_shot_de_conversacion_y_extraccion() -> None:

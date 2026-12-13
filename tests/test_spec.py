@@ -319,6 +319,31 @@ def test_mapa_contiene_capas():
     assert "ECU 911" in html
 
 
+def test_mapa_layer_control_se_agrega_despues_de_capas():
+    evac = _plan_evacuacion(
+        {"nombre": "Mercado de Conocoto", "lat": -0.2976612, "lon": -78.4802209},
+        True,
+        False,
+        usar_red=False,
+    )
+    html_evac = _mapa_de(evac).read_text(encoding="utf-8")
+    assert "L.control.layers(" in html_evac
+    assert "var geo_json_" in html_evac
+    assert html_evac.rindex("var geo_json_") < html_evac.index("L.control.layers(")
+
+    brigada = _plan_brigada(
+        PERSONAS[:2], "camioneta doble cabina", usar_red=False
+    )
+    html_brigada = _mapa_de(brigada).read_text(encoding="utf-8")
+    assert "L.control.layers(" in html_brigada
+    assert "var geo_json_" in html_brigada
+    assert "var feature_group_" in html_brigada
+    assert html_brigada.rindex("var geo_json_") < html_brigada.index("L.control.layers(")
+    assert html_brigada.rindex("var feature_group_") < html_brigada.index(
+        "L.control.layers("
+    )
+
+
 # ---------------------------------------------------------------------------
 # Ruta de brigada
 # ---------------------------------------------------------------------------
