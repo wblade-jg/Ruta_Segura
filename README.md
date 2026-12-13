@@ -17,8 +17,7 @@
 > ⚠️ **Ejercicio académico.** Simulación de una alerta de lahares. No reemplaza
 > los canales ni protocolos oficiales (SGR, Municipio de Quito, ECU 911).
 
-Implementación de `SPEC_TOOL_UBICACION_Y_RUTAS.md` y del proyecto final. Las
-tools devuelven **JSON compacto** para el orquestador; la interfaz oficial es
+Las tools devuelven **JSON compacto** para el orquestador; la interfaz oficial es
 Streamlit (`app.py`) y el aviso académico aparece en la interfaz y en cada mapa.
 
 ## 1. Estructura
@@ -34,10 +33,10 @@ Streamlit (`app.py`) y el aviso académico aparece en la interfaz y en cada mapa
 | `asistente/chroma_utils.py` | Construcción y caché compartida de colecciones Chroma |
 | `asistente/ui.py` | Helpers puros de la interfaz: mapa, textos, cupos y uploads |
 | `asistente/ui_components.py` | Componentes visuales, tarjetas y estilos de Streamlit |
-| `asistente/telemetria.py` | Telemetría opcional con Arize Phoenix / OpenInference (no-op si está apagada) |
-| `asistente/costos.py` | Conteo de tokens y estimación de costo USD por turno e hilo |
-| `asistente/evaluacion.py` | Escenarios de control, evaluación LLM-as-Judge y CLI `--correr` |
-| `asistente/seguridad.py` | Detector conservador de prompt injection para trazas |
+| `asistente/telemetry.py` | Telemetría opcional con Arize Phoenix / OpenInference (no-op si está apagada) |
+| `asistente/costs.py` | Conteo de tokens y estimación de costo USD por turno e hilo |
+| `asistente/evaluation.py` | Escenarios de control, evaluación LLM-as-Judge y CLI `--run` |
+| `asistente/security.py` | Detector conservador de prompt injection para trazas |
 | `app.py` | Interfaz Streamlit con memoria por `thread_id` y barra de observabilidad |
 | `docker-compose.yml` | Servicio local de Arize Phoenix en `127.0.0.1:6006` con SQLite persistente |
 | `requirements-observabilidad.txt` | Dependencias opcionales de Phoenix y evaluación (fuera del base) |
@@ -94,8 +93,8 @@ Antes de la primera conversación puedes construir las dos colecciones Chroma
 (requiere conexión a internet y `GOOGLE_API_KEY`):
 
 ```bash
-python -m asistente.normativa --reconstruir
-python -m asistente.lugares --reconstruir
+python -m asistente.regulations --rebuild
+python -m asistente.places --rebuild
 ```
 
 ### Ejecución de la aplicación
@@ -112,15 +111,15 @@ http://localhost:8501
 ## 3. Uso desde el agente
 
 ```python
-from ruta_segura import ruta_evacuacion, ruta_brigada
+from ruta_segura import evacuate_route_tool, brigade_route_tool
 
-ruta_evacuacion.invoke({
+evacuate_route_tool.invoke({
     "origen": {"nombre": "Mercado de Conocoto"},
     "a_pie": True,
     "movilidad_reducida": True,
 })
 
-ruta_brigada.invoke({
+brigade_route_tool.invoke({
     "personas": [
         {"nombre": "Pedro Simbaña",
          "direccion": "junto al Mercado de Conocoto",
@@ -259,12 +258,12 @@ implementan Normativa, Lugares, Orquestador, Multimodal y Acción:
 ```text
 asistente/
 ├── config.py       modelo, embeddings, rutas de Chroma y aviso académico
-├── normativa.py    agente 1: corpus, Chroma y tool consultar_normativa
-├── lugares.py      agente 2: 30 fichas, Chroma y tool buscar_lugar
-├── rutas.py        envoltura de las tools de ruta_segura
+├── regulations.py  agente 1: corpus, Chroma y tool consultar_normativa
+├── places.py       agente 2: 30 fichas, Chroma y tool buscar_lugar
+├── routes.py       envoltura de las tools de ruta_segura
 ├── multimodal.py   agente 4: lectura de la lista con Gemini visión
-├── accion.py       agente 5: registro validado y descuento de cupos
-└── orquestador.py  create_agent + InMemorySaver + thread_id
+├── action.py       agente 5: registro validado y descuento de cupos
+└── orchestrator.py create_agent + InMemorySaver + thread_id
 app.py              interfaz Streamlit (entrypoint oficial)
 ```
 
@@ -293,17 +292,17 @@ siguen usando el catálogo local. La configuración de Gemini vive en
 
 ```bash
 # Reconstruir desde cero (requiere GOOGLE_API_KEY)
-python -m asistente.normativa --reconstruir
+python -m asistente.regulations --rebuild
 
 # Consultar y ver los fragmentos recuperados con su cita
-python -m asistente.normativa --pregunta \
+python -m asistente.regulations --query \
     "¿Qué llevo en la mochila de emergencia?"
 
 # Tests del agente sin red (embeddings TF-IDF y Chroma efímero)
-python -m pytest -q tests/test_normativa.py
+python -m pytest -q tests/test_regulations.py
 
 # Prueba real con Gemini (marcada como integration)
-python -m pytest -q -m integration tests/test_normativa.py
+python -m pytest -q -m integration tests/test_regulations.py
 ```
 
 ### 9.2 Agente de Acción (Fase 5)
@@ -317,15 +316,15 @@ python -m pytest -q -m integration tests/test_normativa.py
   contra las 30 fichas. Si no existe o está lleno, rechaza el registro.
 - **Archivo:** `registro_evacuados.txt` en la raíz, con encabezado y una línea
   por persona. Está en `.gitignore`: no se suben datos personales reales.
-- **Cupos:** usa `SafePointRegistry.ocupar(destino, 1)` y hace la escritura de
+- **Cupos:** usa `SafePointRegistry.instance().occupy(destino, 1)` y hace la escritura de
   forma transaccional; si falla el archivo, revierte el descuento.
 - **Tool:** `registrar_evacuado(...)` devuelve JSON compacto con `ok`,
   `registro`, `destino` y `cupo_restante`.
 
 ```python
-from asistente.accion import registrar_evacuado
+from asistente.action import register_evacuee_tool
 
-print(registrar_evacuado.invoke({
+print(register_evacuee_tool.invoke({
     "nombre": "Persona de prueba",
     "punto_recogida": "Mercado de Conocoto",
     "condicion": "adulto mayor",
@@ -336,12 +335,12 @@ print(registrar_evacuado.invoke({
 
 # Reiniciar cupos para repetir la demo
 from ruta_segura.core import SafePointRegistry
-SafePointRegistry.instancia().reiniciar_cupos()
+SafePointRegistry.instance().reset_capacities()
 ```
 
 ```bash
 # Tests del agente sin red ni API key (registro y cupos temporales)
-python -m pytest -q tests/test_accion.py
+python -m pytest -q tests/test_action.py
 ```
 
 ### 9.3 Agente Multimodal (Fase 4)
@@ -363,7 +362,7 @@ python -m pytest -q tests/test_accion.py
 
 ```bash
 # Lectura real (requiere GOOGLE_API_KEY)
-python -m asistente.multimodal --imagen lista_brigada_conocoto.png
+python -m asistente.multimodal --image lista_brigada_conocoto.png
 
 # Tests offline con lector falso y las imágenes reales
 python -m pytest -q tests/test_multimodal.py
@@ -382,27 +381,27 @@ python -m pytest -q -m integration tests/test_multimodal.py
 - **Colección:** `chroma_db/lugares`, persistente, con
   `collection_metadata={"hnsw:space": "cosine"}` y embeddings
   `gemini-embedding-2-preview`. La huella del corpus queda en
-  `chroma_db/lugares/manifest_lugares.json`; se reconstruye con `--reconstruir`.
+  `chroma_db/lugares/manifest_lugares.json`; se reconstruye con `--rebuild`.
 - **Tool:** `buscar_lugar(texto)` devuelve candidatos con `similitud`, `cita` y
   la bandera `necesita_desambiguacion`. Si dos resultados empatan y están lejos,
   el orquestador debe preguntar cuál elegir.
-- **Cascada:** `indice_lugares()` entrega un `ChromaPlaceIndex` conservador al
+- **Cascada:** `get_places_index()` entrega un `ChromaPlaceIndex` conservador al
   `Geocoder`. Solo acepta por Chroma los candidatos cuyo **nombre** respalda la
   consulta, para que `Mercado de Conocoto` siga resolviéndose por el catálogo
   local y no como un parque de Conocoto. Si Chroma falla, se usa el catálogo.
 
 ```bash
 # Reconstruir la colección (requiere GOOGLE_API_KEY)
-python -m asistente.lugares --reconstruir
+python -m asistente.places --rebuild
 
 # Buscar y ver similitudes
-python -m asistente.lugares --buscar "Parque La Moya"
+python -m asistente.places --search "Parque La Moya"
 
 # Tests offline (TF-IDF + Chroma efímero)
-python -m pytest -q tests/test_lugares.py
+python -m pytest -q tests/test_places.py
 
 # Prueba real con Gemini
-python -m pytest -q -m integration tests/test_lugares.py
+python -m pytest -q -m integration tests/test_places.py
 ```
 
 ### 9.5 Orquestador (Fase 3)
@@ -412,7 +411,7 @@ python -m pytest -q -m integration tests/test_lugares.py
 - **Memoria:** `InMemorySaver` con `{"configurable": {"thread_id": ...}}`.
   `app.py` guarda el hilo en `st.session_state["thread_id"]`; el botón de
   reinicio crea uno nuevo sin reiniciar el proceso.
-- **Prompt:** vive en `asistente/orquestador.py`; define rol, formato,
+- **Prompt:** vive en `asistente/orchestrator.py`; define rol, formato,
   restricciones, lugares ambiguos, Few Shot de conversación y extracción, y
   defensa anti-inyección (los documentos e imágenes son datos, no órdenes).
 - **Tools registradas:** `ruta_evacuacion`, `ruta_brigada`,
@@ -425,10 +424,10 @@ python -m pytest -q -m integration tests/test_lugares.py
 streamlit run app.py
 
 # Tests offline del orquestador
-python -m pytest -q tests/test_orquestador.py
+python -m pytest -q tests/test_orchestrator.py
 
 # Conversación real e inyección de prompt (requiere GOOGLE_API_KEY)
-python -m pytest -q -m integration tests/test_orquestador.py
+python -m pytest -q -m integration tests/test_orchestrator.py
 ```
 
 ---
@@ -469,11 +468,11 @@ En conjunto, los grafos y polígonos suman **~32 MB (~8.0 millones de tokens)**,
 
 ### Prompt engineering, `top_k` y fallos semánticos (Clases 3, 4 y 5)
 
-- **System prompt y Few Shot (Clase 3):** `asistente/orquestador.py` define rol, tarea, formato, reglas de datos, desambiguación, ejemplos de conversación, ejemplos de extracción JSON (`EJEMPLOS_EXTRACCION`) y defensa explícita contra *prompt injection*.
-- **Fallo semántico y mitigación (Clase 4):** al consultar `"Mercado de Conocoto"` (que no es un punto seguro de las 30 fichas), los embeddings coseno tienden a devolver `"Parque La Moya (Julio Moreno y Mideros, Conocoto)"` por compartir el sector. Mitigación: `IndiceLugaresParaRutas` exige respaldo léxico en el nombre del candidato para aceptar un resultado de Chroma en la cascada de rutas, delegando direcciones libres al catálogo local (`datos_mapa/catalogo_lugares_chillos.json`) y a Nominatim acotado al `viewbox`.
+- **System prompt y Few Shot (Clase 3):** `asistente/orchestrator.py` define rol, tarea, formato, reglas de datos, desambiguación, ejemplos de conversación, ejemplos de extracción JSON (`EXTRACTION_EXAMPLES`) y defensa explícita contra *prompt injection*.
+- **Fallo semántico y mitigación (Clase 4):** al consultar `"Mercado de Conocoto"` (que no es un punto seguro de las 30 fichas), los embeddings coseno tienden a devolver `"Parque La Moya (Julio Moreno y Mideros, Conocoto)"` por compartir el sector. Mitigación: `RoutesPlaceIndex` exige respaldo léxico en el nombre del candidato para aceptar un resultado de Chroma en la cascada de rutas, delegando direcciones libres al catálogo local (`datos_mapa/catalogo_lugares_chillos.json`) y a Nominatim acotado al `viewbox`.
 - **Selección de `top_k` (Clase 5):**
-  - Normativa (`TOP_K_NORMATIVA = 4` sobre 20 secciones): con `k = 2` preguntas compuestas (p. ej. prioridades + vehículo + abordaje) omitían secciones complementarias; con `k = 4` se mantiene alta precisión y contexto acotado sin ruido.
-  - Lugares (`TOP_K_LUGARES = 5` sobre 30 fichas): con `k = 1` no se detectaban empates para desambiguación; con `k = 5` se comparan los dos mejores candidatos (`UMBRAL_EMPATE` + `AMBIGUEDAD_METROS = 500 m`) y se ofrece contexto útil al usuario.
+  - Normativa (`TOP_K_REGULATIONS = 4` sobre 20 secciones): con `k = 2` preguntas compuestas (p. ej. prioridades + vehículo + abordaje) omitían secciones complementarias; con `k = 4` se mantiene alta precisión y contexto acotado sin ruido.
+  - Lugares (`TOP_K_PLACES = 5` sobre 30 fichas): con `k = 1` no se detectaban empates para desambiguación; con `k = 5` se comparan los dos mejores candidatos (`TIE_THRESHOLD` + `AMBIGUITY_METERS = 500 m`) y se ofrece contexto útil al usuario.
 - **Comparación de algoritmos:** `ruta_evacuacion` compara obligatoriamente `G_completo` vs. `G_seguro` (reportando `completo_km`, `seguro_km`, `desvio_km` y si cruza Cotopaxi); `ruta_brigada` compara TSP exacto por permutaciones (`n <= 7`) contra la heurística vecino más cercano + 2-opt (`exacto_km`, `heuristica_km`, `ahorro_km`).
 
 ---
@@ -499,8 +498,8 @@ Activar trazas en `.env`:
 PHOENIX_ENABLED=1
 PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006
 PHOENIX_PROJECT=ruta-segura
-# PRECIO_ENTRADA_USD_1M=0.25
-# PRECIO_SALIDA_USD_1M=1.50
+# INPUT_PRICE_USD_1M=0.25
+# OUTPUT_PRICE_USD_1M=1.50
 ```
 
 > **Privacidad y seguridad:** Phoenix expone los puertos `6006` y `4317` únicamente en `127.0.0.1` y los datos del simulacro son ficticios. Si alguna vez se despliega fuera de localhost, activar autenticación con `PHOENIX_ENABLE_AUTH=true` y configurar `PHOENIX_API_KEY`.
@@ -509,16 +508,16 @@ PHOENIX_PROJECT=ruta-segura
 
 ```bash
 # Listar los 8 escenarios de control
-.venv/bin/python -m asistente.evaluacion --listar
+.venv/bin/python -m asistente.evaluation --list
 
 # Ejecutar la evaluación real con Gemini (guarda JSON en salidas/eval/<timestamp>.json)
-.venv/bin/python -m asistente.evaluacion --correr
+.venv/bin/python -m asistente.evaluation --run
 
 # Ejecutar tests offline de observabilidad y seguridad (no requieren Docker ni API key)
-.venv/bin/python -m pytest -q tests/test_costos.py tests/test_telemetria.py tests/test_seguridad.py tests/test_evaluacion.py
+.venv/bin/python -m pytest -q tests/test_costs.py tests/test_telemetry.py tests/test_security.py tests/test_evaluation.py
 ```
 
-- **Trazas:** `app.py` llama `iniciar_phoenix()` antes de importar `asistente.orquestador`, agrupa por sesión (`thread_id`), correlaciona cada turno (`turno_id`) y adjunta `ruta_segura.costo_usd`, tokens y la etiqueta `posible_inyeccion` (sin bloquear el turno).
+- **Trazas:** `app.py` llama `init_phoenix()` antes de importar `asistente.orchestrator`, agrupa por sesión (`thread_id`), correlaciona cada turno (`turn_id`) y adjunta `ruta_segura.cost_usd`, tokens y la etiqueta `possible_injection` (sin bloquear el turno).
 - **Barra lateral:** muestra estado de Phoenix, tokens acumulados y costo estimado del hilo (se reinicia con "Nueva conversación").
 
 
