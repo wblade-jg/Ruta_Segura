@@ -170,12 +170,13 @@ subir la lista manuscrita y muestra el último mapa generado por las tools.
 - **Nueva conversación:** genera otro `thread_id` y limpia el historial visible.
 - **Lista manuscrita:** se guarda en `imagenes/uploads/` y se pasa a
   `leer_lista_brigada` por nombre. La carpeta está en `.gitignore`.
-- **Mapa:** se lee el HTML de `salidas/` y se incrusta con
-  `st.components.v1.html`; también se puede descargar.
+- **Mapa:** la interfaz lee el HTML de `salidas/` y lo muestra en el panel
+  lateral con `st.components.v1.html`.
 - **Cupos:** son compartidos por todas las sesiones y persisten en
   `salidas/estado_cupos.json`; el botón "Reiniciar cupos" los devuelve a la
   capacidad de las fichas.
-- **Aviso académico:** visible en la cabecera y dentro de cada mapa Folium.
+- **Aviso académico:** visible en la cabecera y encima de cada mapa Folium.
+  Se puede minimizar para dar más espacio al mapa.
 
 Los mapas quedan en `salidas/*.html`.
 

@@ -23,6 +23,32 @@ from .multimodal import CARPETA_IMAGENES, CARPETA_UPLOADS, TIPOS_IMAGEN
 # ---------------------------------------------------------------------------
 # Mensajes del agente
 # ---------------------------------------------------------------------------
+_RUTA_MAPA = (
+    r"(?:(?:https?://(?:localhost|127\.0\.0\.1)(?::\d+)?)?/|\./)?"
+    r"salidas/[\w.-]+\.html"
+)
+_REFERENCIA_MAPA = (
+    rf"(?:\[[^\]\r\n]*\]\(<?{_RUTA_MAPA}>?\)|\x60{_RUTA_MAPA}\x60"
+    rf"|<{_RUTA_MAPA}>|(?<![\w/]){_RUTA_MAPA})"
+)
+_ENLACE_MAPA = re.compile(_REFERENCIA_MAPA, re.IGNORECASE)
+_MENSAJE_MAPA = re.compile(
+    rf"[ \t]*\b(?:puedes?[ \t]+)?(?:consultar|visualizar|ver|abrir)[ \t]+"
+    rf"(?:el[ \t]+mapa|la[ \t]+ruta)[^:\r\n.!?]{{0,80}}:\s*{_REFERENCIA_MAPA}\.?",
+    re.IGNORECASE,
+)
+
+
+def ocultar_referencias_mapa(texto: str) -> str:
+    """Quita del chat los enlaces a mapas locales y su invitación a consultarlos."""
+    if not _ENLACE_MAPA.search(texto):
+        return texto
+
+    texto = _MENSAJE_MAPA.sub("", texto)
+    texto = _ENLACE_MAPA.sub("", texto)
+    return re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", texto).strip()
+
+
 def texto_de_contenido(contenido: Any) -> str:
     """Extrae texto de un contenido de LangChain (``str`` o bloques)."""
     if isinstance(contenido, str):
@@ -424,6 +450,7 @@ __all__ = [
     "guardar_imagen_subida",
     "leer_imagen_bytes",
     "leer_mapa_html",
+    "ocultar_referencias_mapa",
     "resumen_cupos_seguro",
     "texto_de_contenido",
     "ultima_respuesta",

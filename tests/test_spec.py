@@ -319,6 +319,8 @@ def test_mapa_contiene_capas():
     assert "Ruta segura" in html
     assert "Ejercicio académico" in html
     assert "ECU 911" in html
+    assert '<details class="rs-aviso-mapa" open' in html
+    assert "<summary>⚠️ Aviso del simulacro</summary>" in html
 
 
 def test_mapa_layer_control_se_agrega_despues_de_capas():

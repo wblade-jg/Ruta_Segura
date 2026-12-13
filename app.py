@@ -52,6 +52,7 @@ from asistente.ui import (  # noqa: E402
     extraer_mapa_turno,
     guardar_imagen_subida,
     leer_imagen_bytes,
+    ocultar_referencias_mapa,
     resumen_cupos_seguro,
     ultima_respuesta,
 )
@@ -165,7 +166,8 @@ def _procesar_turno(agente: Any, texto: str) -> None:
                 )
 
             respuesta = garantizar_aviso(
-                ultima_respuesta(resultado) or "(sin respuesta)"
+                ocultar_referencias_mapa(ultima_respuesta(resultado))
+                or "(sin respuesta)"
             )
 
         st.session_state.ultimo_costo = costo_turno
@@ -206,7 +208,10 @@ def _renderizar_historial() -> None:
     for idx, mensaje in enumerate(mensajes):
         rol = mensaje.get("role", "assistant")
         with st.chat_message(rol):
-            st.markdown(mensaje.get("content", ""))
+            contenido = mensaje.get("content", "")
+            st.markdown(
+                ocultar_referencias_mapa(contenido) if rol == "assistant" else contenido
+            )
             if rol == "assistant":
                 elegido = renderizar_tarjetas_turno(
                     mensaje.get("eventos") or [],

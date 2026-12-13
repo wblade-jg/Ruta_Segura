@@ -98,7 +98,7 @@ def test_app_chat_muestra_respuesta_y_garantiza_aviso(
     assert "ECU 911" in mensajes[1]["content"]
 
 
-def test_app_renderiza_mapa_y_boton_descarga(
+def test_app_renderiza_mapa_en_panel_lateral(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     salidas_dir = BASE_DIR / "salidas"
@@ -127,7 +127,8 @@ def test_app_renderiza_mapa_y_boton_descarga(
         assert not at.exception
         assert at.session_state["ultimo_mapa"] == f"salidas/{mapa_prueba.name}"
         assert any(s.value == "Mapa de la última ruta" for s in at.subheader)
-        assert any(c.value == f"`salidas/{mapa_prueba.name}`" for c in at.caption)
+        assert any("Mapa de prueba" in marco.proto.srcdoc for marco in at.get("iframe"))
+        assert not at.get("download_button")
     finally:
         mapa_prueba.unlink(missing_ok=True)
 

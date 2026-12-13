@@ -44,17 +44,54 @@ def slug(texto: str, max_len: int = 48) -> str:
 
 
 def _agregar_aviso(mapa: folium.Map) -> None:
-    """Fija el aviso académico sobre el mapa, sin importar el zoom ni la capa."""
-    html = (
-        "<div style='position:fixed;top:10px;left:60px;z-index:9999;"
-        "max-width:560px;padding:8px 12px;background:#fef3c7;"
-        "border:1px solid #b45309;border-radius:6px;"
-        "font-family:Arial,sans-serif;font-size:12px;line-height:1.35;"
-        "color:#78350f;box-shadow:0 1px 5px rgba(0,0,0,.25)'>"
-        f"{config.AVISO_ACADEMICO}"
-        "</div>"
-    )
-    mapa.get_root().html.add_child(folium.Element(html))
+    """Muestra un aviso plegable fuera del área de los controles del mapa."""
+    raiz = mapa.get_root()
+    raiz.header.add_child(folium.Element("""
+        <style>
+            body {
+                display: flex;
+                flex-direction: column;
+            }
+            body > .folium-map {
+                flex: 1 1 0;
+                min-height: 0;
+            }
+            .rs-aviso-mapa {
+                flex: 0 0 auto;
+                margin: 8px 10px;
+                padding: 6px 10px;
+                background: #fef3c7;
+                border: 1px solid #b45309;
+                border-radius: 6px;
+                color: #78350f;
+                font: 12px/1.35 Arial, sans-serif;
+            }
+            .rs-aviso-mapa summary {
+                cursor: pointer;
+                font-weight: 600;
+            }
+            .rs-aviso-mapa summary::after {
+                content: "Ver aviso";
+                float: right;
+                margin-left: 8px;
+                font-weight: 400;
+            }
+            .rs-aviso-mapa[open] summary::after {
+                content: "Minimizar";
+            }
+            .rs-aviso-mapa p {
+                margin: 4px 0 0;
+            }
+        </style>
+    """))
+    # Leaflet debe actualizar el tamaño del visor al plegar el aviso.
+    raiz.html.add_child(folium.Element(
+        '<details class="rs-aviso-mapa" open '
+        """ontoggle="window.dispatchEvent(new Event('resize'))">"""
+        '<summary>⚠️ Aviso del simulacro</summary>'
+        f"<p>{_html.escape(config.AVISO_ACADEMICO)}</p>"
+        "</details>"
+    ))
 
 
 def crear_mapa(

@@ -9,7 +9,6 @@ renderizarse en HTML.
 from __future__ import annotations
 
 import html
-from pathlib import Path
 from typing import Any
 
 import streamlit as st
@@ -1494,7 +1493,7 @@ def renderizar_tarjetas_turno(
         if tipo == "ruta_evacuacion":
             st.markdown(_html_ruta_evacuacion(ev), unsafe_allow_html=True)
         elif tipo == "ruta_brigada":
-            st.markdown(_html_ruta_brigada(ev), unsafe_allow_html=True)
+            st.html(_html_ruta_brigada(ev))
         elif tipo == "punto_encuentro":
             st.markdown(_html_punto_encuentro(ev), unsafe_allow_html=True)
         elif tipo == "lista_brigada":
@@ -1523,9 +1522,8 @@ def renderizar_tarjetas_turno(
 # Panel del mapa
 # ---------------------------------------------------------------------------
 def renderizar_panel_mapa(ruta_mapa: str) -> None:
-    """Renderiza el visor de mapa interactivo Folium con leyenda y descarga."""
+    """Renderiza el visor de mapa interactivo Folium y su leyenda."""
     st.subheader("Mapa de la última ruta")
-    st.caption(f"`{ruta_mapa}`")
     st.markdown(
         """
         <div class="rs-map-legend">
@@ -1544,13 +1542,6 @@ def renderizar_panel_mapa(ruta_mapa: str) -> None:
         return
 
     components.html(html_mapa, height=580, scrolling=True)
-    st.download_button(
-        "Descargar mapa HTML",
-        data=html_mapa,
-        file_name=Path(ruta_mapa).name,
-        mime="text/html",
-        use_container_width=True,
-    )
 
 
 __all__ = [

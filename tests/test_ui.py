@@ -26,6 +26,35 @@ def test_ultima_respuesta_extrae_texto_de_bloques() -> None:
     assert ui.ultima_respuesta(resultado) == "Primera parte.\nSegunda parte."
 
 
+@pytest.mark.parametrize(
+    "texto,esperado",
+    [
+        (
+            "El destino es **Parque La Moya**.\n\n"
+            "Puede consultar el mapa de la ruta aquí:\n"
+            "[salidas/evacuacion_mercado_de_conocoto.html]"
+            "(http://localhost:8501/salidas/evacuacion_mercado_de_conocoto.html)\n\n"
+            "¿Desea continuar?",
+            "El destino es **Parque La Moya**.\n\n¿Desea continuar?",
+        ),
+        (
+            "El tiempo estimado es de **45.4 minutos**. "
+            "Puede visualizar la ruta de la brigada aquí: salidas/brigada_furgoneta_adaptada.html.\n\n"
+            "Ejercicio académico.",
+            "El tiempo estimado es de **45.4 minutos**.\n\nEjercicio académico.",
+        ),
+        (
+            "[Mapa](salidas/ruta.html)\n\n[Protocolo](https://example.org/salidas/protocolo.html)",
+            "[Protocolo](https://example.org/salidas/protocolo.html)",
+        ),
+    ],
+)
+def test_ocultar_referencias_mapa_conserva_el_resto_de_la_respuesta(
+    texto: str, esperado: str
+) -> None:
+    assert ui.ocultar_referencias_mapa(texto) == esperado
+
+
 def test_extraer_mapa_toma_la_ultima_tool_con_ok() -> None:
     mensajes = [
         ToolMessage(
