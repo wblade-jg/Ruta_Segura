@@ -12,13 +12,13 @@ import json
 import pytest
 
 from asistente import multimodal
-from asistente.orquestador import PROMPT_SISTEMA, TOOLS_AGENTE
-from ruta_segura.routing import _expandir_personas
+from asistente.orchestrator import AGENT_TOOLS, SYSTEM_PROMPT
+from ruta_segura.routing import expand_people
 
-IMAGEN_ESCENARIO = "lista_brigada_conocoto.png"
-IMAGEN_BORROSA = "lista_brigada_capelo_baja_legibilidad.png"
+SCENARIO_IMAGE = "lista_brigada_conocoto.png"
+BLURRY_IMAGE = "lista_brigada_capelo_baja_legibilidad.png"
 
-LECTURA_ESCENARIO = {
+SCENARIO_READING = {
     "legibilidad": "legible",
     "registros": [
         {
@@ -75,28 +75,28 @@ LECTURA_ESCENARIO = {
 }
 
 
-def _lector_falso(_imagen: bytes, _mime: str) -> dict:
-    return LECTURA_ESCENARIO
+def _fake_reader(_image: bytes, _mime: str) -> dict:
+    return SCENARIO_READING
 
 
 # ---------------------------------------------------------------------------
 # M-01: archivos y nitidez
 # ---------------------------------------------------------------------------
-def test_imagen_inexistente_no_llama_al_modelo() -> None:
-    def no_llamar(*_args, **_kwargs):
+def test_missing_image_does_not_call_model() -> None:
+    def fail_if_called(*_args, **_kwargs):
         raise AssertionError("no debe llamarse al lector")
 
-    resultado = multimodal.leer_lista_brigada_datos(
-        "no_existe.png", lector=no_llamar
+    result = multimodal.read_brigade_sheet_data(
+        "no_existe.png", reader=fail_if_called
     )
 
-    assert resultado["ok"] is False
-    assert resultado["error"] == "imagen_no_encontrada"
-    assert IMAGEN_ESCENARIO in resultado["disponibles"]
+    assert result["ok"] is False
+    assert result["error"] == "imagen_no_encontrada"
+    assert SCENARIO_IMAGE in result["disponibles"]
 
 
 @pytest.mark.parametrize(
-    "nombre",
+    "name",
     [
         "../lista_brigada_conocoto.png",
         "/etc/passwd.png",
@@ -104,76 +104,74 @@ def test_imagen_inexistente_no_llama_al_modelo() -> None:
         "",
     ],
 )
-def test_nombre_de_imagen_invalido(nombre: str) -> None:
-    resultado = multimodal.leer_lista_brigada_datos(nombre)
-    assert resultado["ok"] is False
-    assert resultado["error"] == "nombre_imagen_invalido"
+def test_invalid_image_name(name: str) -> None:
+    result = multimodal.read_brigade_sheet_data(name)
+    assert result["ok"] is False
+    assert result["error"] == "nombre_imagen_invalido"
 
 
-def test_imagen_borrosa_se_rechaza_antes_del_modelo() -> None:
-    def no_llamar(*_args, **_kwargs):
+def test_blurry_image_rejected_before_model() -> None:
+    def fail_if_called(*_args, **_kwargs):
         raise AssertionError("no debe llamarse al lector")
 
-    resultado = multimodal.leer_lista_brigada_datos(
-        IMAGEN_BORROSA, lector=no_llamar
+    result = multimodal.read_brigade_sheet_data(
+        BLURRY_IMAGE, reader=fail_if_called
     )
 
-    assert resultado["ok"] is False
-    assert resultado["error"] == "imagen_borrosa"
-    assert resultado["motivo"] == "baja_nitidez"
-    assert resultado["nitidez"] < multimodal.UMBRAL_NITIDEZ
+    assert result["ok"] is False
+    assert result["error"] == "imagen_borrosa"
+    assert result["motivo"] == "baja_nitidez"
+    assert result["nitidez"] < multimodal.SHARPNESS_THRESHOLD
 
 
-def test_imagen_corrupta_devuelve_error_sin_nameerror(tmp_path) -> None:
+def test_corrupt_image_returns_error_without_nameerror(tmp_path) -> None:
     (tmp_path / "corrupta.png").write_bytes(b"esto no es una imagen")
 
-    def no_llamar(*_args, **_kwargs):
+    def fail_if_called(*_args, **_kwargs):
         raise AssertionError("no debe llamarse al lector")
 
-    resultado = multimodal.leer_lista_brigada_datos(
-        "corrupta.png", carpeta=tmp_path, lector=no_llamar
+    result = multimodal.read_brigade_sheet_data(
+        "corrupta.png", folder=tmp_path, reader=fail_if_called
     )
 
-    assert resultado["ok"] is False
-    assert resultado["error"] == "imagen_invalida"
-    assert "corrupta.png" in resultado["disponibles"]
+    assert result["ok"] is False
+    assert result["error"] == "imagen_invalida"
+    assert "corrupta.png" in result["disponibles"]
 
 
-def test_imagen_subida_se_encuentra_en_uploads(
-    monkeypatch, tmp_path
-) -> None:
-    origen = multimodal.CARPETA_IMAGENES / IMAGEN_ESCENARIO
-    (tmp_path / "subida.png").write_bytes(origen.read_bytes())
-    monkeypatch.setattr(multimodal, "CARPETA_UPLOADS", tmp_path)
+def test_uploaded_image_is_found_in_uploads(monkeypatch, tmp_path) -> None:
+    source = multimodal.IMAGES_DIR_PATH / SCENARIO_IMAGE
+    (tmp_path / "subida.png").write_bytes(source.read_bytes())
+    monkeypatch.setattr(multimodal, "UPLOADS_DIR_PATH", tmp_path)
 
-    resultado = multimodal.leer_lista_brigada_datos(
-        "subida.png", lector=_lector_falso
+    result = multimodal.read_brigade_sheet_data(
+        "subida.png", reader=_fake_reader
     )
 
-    assert resultado["ok"] is True
-    assert resultado["filas_detectadas"] == 6
+    assert result["ok"] is True
+    assert result["filas_detectadas"] == 6
 
 
-def test_lector_inyectado_lee_la_imagen_real() -> None:
-    resultado = multimodal.leer_lista_brigada_datos(
-        IMAGEN_ESCENARIO, lector=_lector_falso
+def test_injected_reader_reads_real_image() -> None:
+    result = multimodal.read_brigade_sheet_data(
+        SCENARIO_IMAGE, reader=_fake_reader
     )
 
-    assert resultado["ok"] is True
-    assert resultado["tool"] == "leer_lista_brigada"
-    assert resultado["simulacion"] is True
-    assert resultado["filas_detectadas"] == 6
-    assert resultado["personas_en_filas_detectadas"] == 8
-    assert resultado["sillas_ruedas_en_filas_detectadas"] == 2
-    assert resultado["vehiculo"] == "camioneta doble cabina"
-    assert resultado["base"] == "Parque La Armenia"
+    assert result["ok"] is True
+    assert result["tool"] == "leer_lista_brigada"
+    assert result["simulacion"] is True
+    assert result["filas_detectadas"] == 6
+    assert result["personas_en_filas_detectadas"] == 8
+    assert result["sillas_ruedas_en_filas_detectadas"] == 2
+    assert result["vehiculo"] == "camioneta doble cabina"
+    assert result["base"] == "Parque La Armenia"
 
 
 # ---------------------------------------------------------------------------
 # M-02: esquema canónico y alias
 # ---------------------------------------------------------------------------
-def test_alias_del_notebook_se_normalizan() -> None:
-    registro = multimodal.normalizar_registro(
+def test_notebook_aliases_are_normalized() -> None:
+    record = multimodal.normalize_record(
         {
             "nombre": "Familia Cando (3)",
             "direccion_referencia": "San Rafael, cerca del puente",
@@ -183,14 +181,14 @@ def test_alias_del_notebook_se_normalizan() -> None:
         }
     )
 
-    assert registro["direccion"] == "San Rafael, cerca del puente"
-    assert registro["cantidad"] == 3
-    assert "direccion_referencia" not in registro
-    assert "cantidad_personas" not in registro
+    assert record["direccion"] == "San Rafael, cerca del puente"
+    assert record["cantidad"] == 3
+    assert "direccion_referencia" not in record
+    assert "cantidad_personas" not in record
 
 
-def test_familia_cando_se_expande_en_tres_personas() -> None:
-    registro = multimodal.normalizar_registro(
+def test_familia_cando_expands_to_three_people() -> None:
+    record = multimodal.normalize_record(
         {
             "nombre": "Familia Cando (3)",
             "direccion_referencia": "San Rafael, cerca del puente",
@@ -199,14 +197,14 @@ def test_familia_cando_se_expande_en_tres_personas() -> None:
         }
     )
 
-    expandidas = _expandir_personas([registro])
+    expanded = expand_people([record])
 
-    assert len(expandidas) == 3
-    assert all(persona["_grupo"] == "Familia Cando (3)" for persona in expandidas)
+    assert len(expanded) == 3
+    assert all(person["_group"] == "Familia Cando (3)" for person in expanded)
 
 
-def test_sillas_se_derivan_de_la_condicion_si_faltan() -> None:
-    registro = multimodal.normalizar_registro(
+def test_wheelchairs_derived_from_condition_when_missing() -> None:
+    record = multimodal.normalize_record(
         {
             "nombre": "Pedro Simbaña",
             "direccion": "junto al Mercado de Conocoto",
@@ -214,12 +212,12 @@ def test_sillas_se_derivan_de_la_condicion_si_faltan() -> None:
         }
     )
 
-    assert registro["cantidad"] == 1
-    assert registro["sillas_ruedas"] == 1
+    assert record["cantidad"] == 1
+    assert record["sillas_ruedas"] == 1
 
 
-def test_resumen_acepta_alias_en_las_filas() -> None:
-    resultado = multimodal.resumir_lectura(
+def test_summary_accepts_aliases_in_rows() -> None:
+    result = multimodal.summarize_reading(
         {
             "legibilidad": "legible",
             "registros": [
@@ -233,26 +231,26 @@ def test_resumen_acepta_alias_en_las_filas() -> None:
         }
     )
 
-    assert resultado["ok"] is True
-    assert resultado["registros"][0]["direccion"] == "San Rafael"
-    assert resultado["personas_en_filas_detectadas"] == 3
+    assert result["ok"] is True
+    assert result["registros"][0]["direccion"] == "San Rafael"
+    assert result["personas_en_filas_detectadas"] == 3
 
 
 # ---------------------------------------------------------------------------
 # Faltantes, legibilidad y errores
 # ---------------------------------------------------------------------------
-def test_telefono_faltante_es_informativo_y_no_bloquea() -> None:
-    resultado = multimodal.resumir_lectura(LECTURA_ESCENARIO)
+def test_missing_phone_is_informative_and_non_blocking() -> None:
+    result = multimodal.summarize_reading(SCENARIO_READING)
 
-    faltantes = {falta["campo"]: falta for falta in resultado["faltantes"]}
-    assert "telefono" in faltantes
-    assert faltantes["telefono"]["obligatorio"] is False
-    assert resultado["requiere_revision"] is False
-    assert resultado["estado"] == "ok"
+    missing = {item["campo"]: item for item in result["faltantes"]}
+    assert "telefono" in missing
+    assert missing["telefono"]["obligatorio"] is False
+    assert result["requiere_revision"] is False
+    assert result["estado"] == "ok"
 
 
-def test_dato_obligatorio_faltante_requiere_revision() -> None:
-    resultado = multimodal.resumir_lectura(
+def test_missing_required_field_requires_review() -> None:
+    result = multimodal.summarize_reading(
         {
             "legibilidad": "legible",
             "registros": [
@@ -265,14 +263,14 @@ def test_dato_obligatorio_faltante_requiere_revision() -> None:
         }
     )
 
-    campos = {falta["campo"] for falta in resultado["faltantes"]}
-    assert "direccion" in campos
-    assert resultado["requiere_revision"] is True
-    assert resultado["estado"] == "parcial"
+    fields = {item["campo"] for item in result["faltantes"]}
+    assert "direccion" in fields
+    assert result["requiere_revision"] is True
+    assert result["estado"] == "parcial"
 
 
-def test_lista_parcial_sin_faltantes_requiere_revision() -> None:
-    resultado = multimodal.resumir_lectura(
+def test_partial_list_without_missing_fields_requires_review() -> None:
+    result = multimodal.summarize_reading(
         {
             "legibilidad": "parcial",
             "registros": [
@@ -287,90 +285,90 @@ def test_lista_parcial_sin_faltantes_requiere_revision() -> None:
         }
     )
 
-    assert resultado["ok"] is True
-    assert resultado["requiere_revision"] is True
-    assert resultado["estado"] == "parcial"
+    assert result["ok"] is True
+    assert result["requiere_revision"] is True
+    assert result["estado"] == "parcial"
 
 
-def test_imagen_ilegible_no_inventa() -> None:
-    resultado = multimodal.resumir_lectura(
+def test_illegible_image_does_not_invent() -> None:
+    result = multimodal.summarize_reading(
         {"legibilidad": "ilegible", "registros": []}
     )
 
-    assert resultado["ok"] is False
-    assert resultado["error"] == "sin_registros_legibles"
-    assert "registros" not in resultado
+    assert result["ok"] is False
+    assert result["error"] == "sin_registros_legibles"
+    assert "registros" not in result
 
 
-def test_lectura_invalida_se_devuelve_como_error() -> None:
-    resultado = multimodal.leer_lista_brigada_datos(
-        IMAGEN_ESCENARIO, lector=lambda *_: {"legibilidad": "otra-cosa"}
+def test_invalid_reading_returns_error() -> None:
+    result = multimodal.read_brigade_sheet_data(
+        SCENARIO_IMAGE, reader=lambda *_: {"legibilidad": "otra-cosa"}
     )
 
-    assert resultado["ok"] is False
-    assert resultado["error"] == "lectura_invalida"
+    assert result["ok"] is False
+    assert result["error"] == "lectura_invalida"
 
 
-def test_falta_de_api_key_se_devuelve_como_error(monkeypatch) -> None:
-    from asistente.config import ConfiguracionError
+def test_missing_api_key_returns_error(monkeypatch) -> None:
+    from asistente.config import ConfigurationError
 
-    def falla(**_kwargs):
-        raise ConfiguracionError("Falta la variable GOOGLE_API_KEY.")
+    def fail(**_kwargs):
+        raise ConfigurationError("Falta la variable GOOGLE_API_KEY.")
 
-    monkeypatch.setattr(multimodal, "crear_llm", falla)
+    monkeypatch.setattr(multimodal, "create_llm", fail)
 
-    resultado = multimodal.leer_lista_brigada_datos(IMAGEN_ESCENARIO)
+    result = multimodal.read_brigade_sheet_data(SCENARIO_IMAGE)
 
-    assert resultado["ok"] is False
-    assert resultado["error"] == "configuracion"
+    assert result["ok"] is False
+    assert result["error"] == "configuracion"
 
 
-def test_fallo_del_lector_se_devuelve_como_error() -> None:
-    def falla(*_args):
+def test_reader_failure_returns_error() -> None:
+    def fail(*_args):
         raise RuntimeError("sin red")
 
-    resultado = multimodal.leer_lista_brigada_datos(
-        IMAGEN_ESCENARIO, lector=falla
+    result = multimodal.read_brigade_sheet_data(
+        SCENARIO_IMAGE, reader=fail
     )
 
-    assert resultado["ok"] is False
-    assert resultado["error"] == "lectura_fallida"
+    assert result["ok"] is False
+    assert result["error"] == "lectura_fallida"
 
 
 # ---------------------------------------------------------------------------
 # Tool y orquestador
 # ---------------------------------------------------------------------------
-def test_tool_devuelve_json_compacto() -> None:
-    crudo = multimodal.leer_lista_brigada.invoke(
+def test_tool_returns_compact_json() -> None:
+    raw = multimodal.read_brigade_sheet_tool.invoke(
         {"nombre_imagen": "no_existe.png"}
     )
 
-    assert "\n" not in crudo
-    datos = json.loads(crudo)
-    assert datos["ok"] is False
-    assert datos["tool"] == "leer_lista_brigada"
+    assert "\n" not in raw
+    data = json.loads(raw)
+    assert data["ok"] is False
+    assert data["tool"] == "leer_lista_brigada"
 
 
-def test_tool_y_prompt_quedan_registrados() -> None:
-    assert multimodal.leer_lista_brigada.name == "leer_lista_brigada"
-    assert multimodal.leer_lista_brigada in TOOLS_AGENTE
+def test_tool_and_prompt_are_registered() -> None:
+    assert multimodal.read_brigade_sheet_tool.name == "leer_lista_brigada"
+    assert multimodal.read_brigade_sheet_tool in AGENT_TOOLS
 
-    assert "leer_lista_brigada" in PROMPT_SISTEMA
-    assert "sillas de ruedas" in PROMPT_SISTEMA
-    assert "no inventes" in PROMPT_SISTEMA.lower()
+    assert "leer_lista_brigada" in SYSTEM_PROMPT
+    assert "sillas de ruedas" in SYSTEM_PROMPT
+    assert "no inventes" in SYSTEM_PROMPT.lower()
 
 
 # ---------------------------------------------------------------------------
 # Integración real con Gemini (requiere GOOGLE_API_KEY y red)
 # ---------------------------------------------------------------------------
 @pytest.mark.integration
-def test_lectura_real_del_escenario_con_gemini() -> None:
-    from asistente.config import obtener_api_key
+def test_real_scenario_reading_with_gemini() -> None:
+    from asistente.config import get_api_key
 
-    obtener_api_key()
-    resultado = multimodal.leer_lista_brigada_datos(IMAGEN_ESCENARIO)
+    get_api_key()
+    result = multimodal.read_brigade_sheet_data(SCENARIO_IMAGE)
 
-    assert resultado["ok"] is True
-    assert resultado["filas_detectadas"] == 6
-    assert resultado["personas_en_filas_detectadas"] == 8
-    assert resultado["sillas_ruedas_en_filas_detectadas"] == 2
+    assert result["ok"] is True
+    assert result["filas_detectadas"] == 6
+    assert result["personas_en_filas_detectadas"] == 8
+    assert result["sillas_ruedas_en_filas_detectadas"] == 2

@@ -14,7 +14,7 @@ from typing import Any
 import streamlit as st
 import streamlit.components.v1 as components
 
-from .ui import leer_mapa_html
+from .ui import read_map_html
 
 # ---------------------------------------------------------------------------
 # Identidad visual y tokens CSS
@@ -28,7 +28,7 @@ BRAND_SVG = """
 </svg>
 """.strip()
 
-ESTILOS_CSS = """
+CUSTOM_CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
@@ -800,23 +800,23 @@ code, pre, .rs-mono {
 """.strip()
 
 
-def _e(valor: Any) -> str:
+def _escape_html(value: Any) -> str:
     """Escapa texto dinámico para incrustar de forma segura en HTML."""
-    return html.escape("" if valor is None else str(valor), quote=True)
+    return html.escape("" if value is None else str(value), quote=True)
 
 
-def inyectar_estilos() -> None:
+def inject_styles() -> None:
     """Inyecta el sistema de diseño CSS en la página Streamlit."""
-    st.markdown(ESTILOS_CSS, unsafe_allow_html=True)
+    st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
 # Cabecera y estado vacío
 # ---------------------------------------------------------------------------
-def renderizar_cabecera(*, estado: str = "ok", etiqueta_estado: str = "Asistente operativo") -> None:
+def render_header(*, status: str = "ok", status_label: str = "Asistente operativo") -> None:
     """Renderiza el encabezado principal con título nativo y estado discreto."""
-    col_titulo, col_estado = st.columns([3.2, 1.3], vertical_alignment="center")
-    with col_titulo:
+    title_col, status_col = st.columns([3.2, 1.3], vertical_alignment="center")
+    with title_col:
         st.title("Ruta Segura")
         st.markdown(
             '<p class="rs-subtitle">'
@@ -825,28 +825,28 @@ def renderizar_cabecera(*, estado: str = "ok", etiqueta_estado: str = "Asistente
             "</p>",
             unsafe_allow_html=True,
         )
-    with col_estado:
-        clase = {
+    with status_col:
+        pill_class = {
             "ok": "rs-status-pill--ok",
             "warn": "rs-status-pill--warn",
             "err": "rs-status-pill--err",
-        }.get(estado, "")
-        punto = {
+        }.get(status, "")
+        dot_class = {
             "ok": "rs-dot--ok",
             "warn": "rs-dot--warn",
             "err": "rs-dot--err",
-        }.get(estado, "rs-dot--ok")
+        }.get(status, "rs-dot--ok")
         st.markdown(
             f'<div class="rs-status-wrap">'
-            f'<span class="rs-status-pill {clase}">'
-            f'<span class="rs-dot {punto}"></span>'
-            f"{_e(etiqueta_estado)}"
+            f'<span class="rs-status-pill {pill_class}">'
+            f'<span class="rs-dot {dot_class}"></span>'
+            f"{_escape_html(status_label)}"
             f"</span></div>",
             unsafe_allow_html=True,
         )
 
 
-def renderizar_estado_vacio() -> str | None:
+def render_empty_state() -> str | None:
     """Muestra orientación inicial y escenarios rápidos cuando no hay mensajes."""
     st.markdown(
         """
@@ -863,7 +863,7 @@ def renderizar_estado_vacio() -> str | None:
         unsafe_allow_html=True,
     )
 
-    sugerencias = [
+    suggestions = [
         (
             "Calcular ruta de evacuación",
             "Estoy en el Mercado de Conocoto con mi abuela en silla de ruedas, ¿a dónde vamos?",
@@ -882,25 +882,25 @@ def renderizar_estado_vacio() -> str | None:
         ),
     ]
 
-    seleccion: str | None = None
-    col_izq, col_der = st.columns(2, gap="small")
-    for idx, (titulo, prompt) in enumerate(sugerencias):
-        columna = col_izq if idx % 2 == 0 else col_der
-        with columna:
+    selected_prompt: str | None = None
+    left_col, right_col = st.columns(2, gap="small")
+    for idx, (title, prompt) in enumerate(suggestions):
+        column = left_col if idx % 2 == 0 else right_col
+        with column:
             if st.button(
-                f"{titulo}",
+                f"{title}",
                 key=f"quick_prompt_{idx}",
                 help=prompt,
                 use_container_width=True,
             ):
-                seleccion = prompt
-    return seleccion
+                selected_prompt = prompt
+    return selected_prompt
 
 
 # ---------------------------------------------------------------------------
 # Sidebar
 # ---------------------------------------------------------------------------
-def renderizar_identidad_sidebar(thread_id: str) -> None:
+def render_sidebar_identity(thread_id: str) -> None:
     """Renderiza la marca Ruta Segura y el identificador discreto de sesión."""
     st.markdown(
         f"""
@@ -913,31 +913,31 @@ def renderizar_identidad_sidebar(thread_id: str) -> None:
         </div>
         <div class="rs-session-meta" title="Identificador de memoria de esta conversación">
           <span>Sesión activa</span>
-          <span class="rs-session-id">{_e(thread_id)}</span>
+          <span class="rs-session-id">{_escape_html(thread_id)}</span>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
 
-def renderizar_estado_carga(
-    imagen_adjunta: str | None,
-    imagen_bytes: bytes | None = None,
+def render_upload_status(
+    attached_image: str | None,
+    image_bytes: bytes | None = None,
 ) -> None:
     """Muestra el estado actual de la lista manuscrita y su previsualización."""
-    if imagen_adjunta:
+    if attached_image:
         st.markdown(
             f"""
             <div class="rs-upload-status rs-upload-status--ready">
               <strong>Lista lista para analizar</strong>
-              <span class="rs-upload-filename">{_e(imagen_adjunta)}</span>
+              <span class="rs-upload-filename">{_escape_html(attached_image)}</span>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        if imagen_bytes:
+        if image_bytes:
             st.image(
-                imagen_bytes,
+                image_bytes,
                 caption="Vista previa cargada",
                 use_container_width=True,
             )
@@ -952,23 +952,23 @@ def renderizar_estado_carga(
         )
 
 
-def renderizar_resumen_cupos(resumen: dict[str, Any] | None) -> None:
+def render_capacity_summary(summary: dict[str, Any] | None) -> None:
     """Renderiza un resumen compacto de cupos si el registro está disponible."""
-    if not resumen:
+    if not summary:
         return
-    cupo_total = int(resumen.get("cupo_total", 0))
-    capacidad_total = int(resumen.get("capacidad_total", 0))
-    puntos_activos = int(resumen.get("puntos_activos", 0))
+    available_capacity = int(summary.get("available_capacity", 0))
+    total_capacity = int(summary.get("total_capacity", 0))
+    active_points = int(summary.get("active_points", 0))
     st.markdown(
         f"""
         <div class="rs-capacity-box">
           <div class="rs-capacity-row">
             <span>Puntos seguros activos</span>
-            <span class="rs-capacity-num">{puntos_activos}</span>
+            <span class="rs-capacity-num">{active_points}</span>
           </div>
           <div class="rs-capacity-row" style="margin-bottom:0;">
             <span>Cupo total disponible</span>
-            <span class="rs-capacity-num">{cupo_total:,} / {capacidad_total:,}</span>
+            <span class="rs-capacity-num">{available_capacity:,} / {total_capacity:,}</span>
           </div>
         </div>
         """,
@@ -979,176 +979,178 @@ def renderizar_resumen_cupos(resumen: dict[str, Any] | None) -> None:
 # ---------------------------------------------------------------------------
 # Tarjetas conversacionales (renderizado desde salidas reales de tools)
 # ---------------------------------------------------------------------------
-def _html_ruta_evacuacion(ev: dict[str, Any]) -> str:
-    origen = ev.get("origen") or {}
-    destino = ev.get("destino") or {}
-    comp = ev.get("comparacion") or {}
-    salida = ev.get("salida_zona")
+def _build_evacuation_route_html(event: dict[str, Any]) -> str:
+    """Construye la tarjeta HTML para una ruta de evacuación."""
+    origin = event.get("origin") or {}
+    destination = event.get("destination") or {}
+    comparison = event.get("comparison") or {}
+    zone_exit = event.get("zone_exit")
 
-    modo = ev.get("modo", "pie")
-    mov_red = bool(ev.get("movilidad_reducida"))
-    cumple = ev.get("cumple_limite_30_min")
+    mode = event.get("mode", "pie")
+    reduced_mobility = bool(event.get("reduced_mobility"))
+    within_limit = event.get("within_30_min_limit")
 
-    if modo == "vehiculo":
-        badge_clase = "rs-badge--blue"
-        badge_txt = "En vehículo"
-    elif cumple is True:
-        badge_clase = "rs-badge--green"
-        badge_txt = "A pie · < 30 min"
-    elif cumple is False:
-        badge_clase = "rs-badge--amber"
-        badge_txt = "Supera 30 min a pie"
+    if mode == "vehiculo":
+        badge_class = "rs-badge--blue"
+        badge_text = "En vehículo"
+    elif within_limit is True:
+        badge_class = "rs-badge--green"
+        badge_text = "A pie · < 30 min"
+    elif within_limit is False:
+        badge_class = "rs-badge--amber"
+        badge_text = "Supera 30 min a pie"
     else:
-        badge_clase = "rs-badge--blue"
-        badge_txt = "Ruta calculada"
+        badge_class = "rs-badge--blue"
+        badge_text = "Ruta calculada"
 
-    dist = ev.get("distancia_km")
-    dist_txt = f"{dist:.2f} km" if isinstance(dist, (int, float)) else "—"
-    tiempo = ev.get("tiempo_min")
-    tiempo_txt = f"{tiempo:.1f} min" if isinstance(tiempo, (int, float)) else "—"
-    vel = ev.get("velocidad_kmh")
-    modo_nota = (
-        f"Mov. reducida ({vel:.0f} km/h)"
-        if mov_red and isinstance(vel, (int, float))
-        else (f"{vel:.0f} km/h" if isinstance(vel, (int, float)) else "Vehículo")
+    distance = event.get("distance_km")
+    distance_text = f"{distance:.2f} km" if isinstance(distance, (int, float)) else "—"
+    time_min = event.get("time_min")
+    time_text = f"{time_min:.1f} min" if isinstance(time_min, (int, float)) else "—"
+    speed = event.get("speed_kmh")
+    mode_note = (
+        f"Mov. reducida ({speed:.0f} km/h)"
+        if reduced_mobility and isinstance(speed, (int, float))
+        else (f"{speed:.0f} km/h" if isinstance(speed, (int, float)) else "Vehículo")
     )
 
-    cupo = destino.get("cupo_restante")
-    cap = destino.get("capacidad")
-    cupo_txt = (
-        f"{int(cupo):,}" if isinstance(cupo, (int, float)) else "—"
+    available = destination.get("cupo_restante")
+    capacity = destination.get("capacidad")
+    available_text = (
+        f"{int(available):,}" if isinstance(available, (int, float)) else "—"
     )
-    cap_txt = (
-        f"de {int(cap):,} cap." if isinstance(cap, (int, float)) else "con cupo"
+    capacity_text = (
+        f"de {int(capacity):,} cap." if isinstance(capacity, (int, float)) else "con cupo"
     )
 
-    desvio = comp.get("desvio_km")
-    if isinstance(desvio, (int, float)):
-        desvio_txt = f"{desvio:+.2f} km" if desvio != 0 else "0.00 km"
+    detour = comparison.get("desvio_km")
+    if isinstance(detour, (int, float)):
+        detour_text = f"{detour:+.2f} km" if detour != 0 else "0.00 km"
     else:
-        desvio_txt = "—"
-    cruza_comp = comp.get("completo_cruza_cotopaxi")
-    desvio_nota = (
+        detour_text = "—"
+    crosses_threat = comparison.get("completo_cruza_cotopaxi")
+    detour_note = (
         "Evita zona Cotopaxi"
-        if cruza_comp is True
-        else ("Sin cruce Cotopaxi" if cruza_comp is False else "Comparación grafo")
+        if crosses_threat is True
+        else ("Sin cruce Cotopaxi" if crosses_threat is False else "Comparación grafo")
     )
 
-    alertas = ""
-    if isinstance(salida, dict) and salida.get("dentro_amenaza"):
-        tramo_m = salida.get("tramo_m")
-        tramo_txt = f" ({tramo_m:.0f} m)" if isinstance(tramo_m, (int, float)) else ""
-        instr = salida.get("instruccion") or "Sal de la zona de amenaza antes de continuar."
-        alertas += (
+    alerts_html = ""
+    if isinstance(zone_exit, dict) and zone_exit.get("dentro_amenaza"):
+        segment_m = zone_exit.get("tramo_m")
+        segment_text = f" ({segment_m:.0f} m)" if isinstance(segment_m, (int, float)) else ""
+        instruction = zone_exit.get("instruccion") or "Sal de la zona de amenaza antes de continuar."
+        alerts_html += (
             f'<div class="rs-callout rs-callout--red">'
-            f"<strong>Origen dentro de zona Cotopaxi{_e(tramo_txt)}:</strong> {_e(instr)}"
+            f"<strong>Origen dentro de zona Cotopaxi{_escape_html(segment_text)}:</strong> {_escape_html(instruction)}"
             f"</div>"
         )
 
-    if ev.get("requiere_vehiculo_brigada"):
-        alertas += (
+    if event.get("requires_brigade_vehicle"):
+        alerts_html += (
             '<div class="rs-callout rs-callout--amber">'
             "<strong>Regla de movilidad reducida:</strong> La distancia supera 1.0 km con silla de ruedas; "
             "el protocolo indica evacuar en <strong>vehículo de brigada</strong>."
             "</div>"
         )
 
-    destino_titulo = (
-        f"{destino.get('id', '')} — {destino.get('nombre', '')}".strip(" —")
+    destination_title = (
+        f"{destination.get('id', '')} — {destination.get('nombre', '')}".strip(" —")
         or "Punto seguro asignado"
     )
-    origen_nombre = origen.get("nombre") or "Origen indicado"
-    dir_destino = destino.get("direccion") or ""
+    origin_name = origin.get("nombre") or "Origen indicado"
+    destination_address = destination.get("direccion") or ""
 
     return f"""
     <div class="rs-card rs-card--highlight">
       <div class="rs-card-head">
         <div>
-          <div class="rs-card-title">{_e(origen_nombre)} → {_e(destino_titulo)}</div>
-          <div class="rs-card-sub">{_e(dir_destino)}</div>
+          <div class="rs-card-title">{_escape_html(origin_name)} → {_escape_html(destination_title)}</div>
+          <div class="rs-card-sub">{_escape_html(destination_address)}</div>
         </div>
-        <span class="rs-badge {badge_clase}">{_e(badge_txt)}</span>
+        <span class="rs-badge {badge_class}">{_escape_html(badge_text)}</span>
       </div>
       <div class="rs-kpi-grid">
         <div class="rs-kpi">
           <div class="rs-kpi-label">Distancia</div>
-          <div class="rs-kpi-value">{_e(dist_txt)}</div>
+          <div class="rs-kpi-value">{_escape_html(distance_text)}</div>
           <div class="rs-kpi-note">Ruta segura</div>
         </div>
         <div class="rs-kpi">
           <div class="rs-kpi-label">Tiempo est.</div>
-          <div class="rs-kpi-value">{_e(tiempo_txt)}</div>
-          <div class="rs-kpi-note">{_e(modo_nota)}</div>
+          <div class="rs-kpi-value">{_escape_html(time_text)}</div>
+          <div class="rs-kpi-note">{_escape_html(mode_note)}</div>
         </div>
         <div class="rs-kpi">
           <div class="rs-kpi-label">Cupo destino</div>
-          <div class="rs-kpi-value">{_e(cupo_txt)}</div>
-          <div class="rs-kpi-note">{_e(cap_txt)}</div>
+          <div class="rs-kpi-value">{_escape_html(available_text)}</div>
+          <div class="rs-kpi-note">{_escape_html(capacity_text)}</div>
         </div>
         <div class="rs-kpi">
           <div class="rs-kpi-label">Desvío seguro</div>
-          <div class="rs-kpi-value">{_e(desvio_txt)}</div>
-          <div class="rs-kpi-note">{_e(desvio_nota)}</div>
+          <div class="rs-kpi-value">{_escape_html(detour_text)}</div>
+          <div class="rs-kpi-note">{_escape_html(detour_note)}</div>
         </div>
       </div>
-      {alertas}
+      {alerts_html}
     </div>
     """
 
 
-def _html_ruta_brigada(ev: dict[str, Any]) -> str:
-    total = ev.get("total") or {}
-    base = ev.get("base") or {}
-    viajes = ev.get("viajes") or []
-    vehiculo = ev.get("vehiculo") or "Vehículo de brigada"
-    capacidad = ev.get("capacidad") or "—"
-    base_txt = f"{base.get('id', 'PS-28')} — {base.get('nombre', 'Parque la Armenia')}"
+def _build_brigade_route_html(event: dict[str, Any]) -> str:
+    """Construye la tarjeta HTML para el plan de recogida de brigada."""
+    total = event.get("total") or {}
+    base = event.get("base") or {}
+    trips = event.get("trips") or []
+    vehicle = event.get("vehicle") or "Vehículo de brigada"
+    capacity = event.get("capacity") or "—"
+    base_text = f"{base.get('id', 'PS-28')} — {base.get('nombre', 'Parque la Armenia')}"
 
-    dist_total = total.get("distancia_km")
-    dist_txt = f"{dist_total:.2f} km" if isinstance(dist_total, (int, float)) else "—"
-    tiempo_total = total.get("tiempo_min")
-    tiempo_txt = f"{tiempo_total:.1f} min" if isinstance(tiempo_total, (int, float)) else "—"
+    total_distance = total.get("distancia_km")
+    distance_text = f"{total_distance:.2f} km" if isinstance(total_distance, (int, float)) else "—"
+    total_time = total.get("tiempo_min")
+    time_text = f"{total_time:.1f} min" if isinstance(total_time, (int, float)) else "—"
 
-    viajes_html = ""
-    for viaje in viajes:
-        paradas_html = ""
-        for p in viaje.get("paradas") or []:
-            orden = p.get("orden", "•")
-            cond = p.get("condicion") or "ninguna"
-            alerta_amenaza = (
+    trips_html = ""
+    for trip in trips:
+        stops_html = ""
+        for stop in trip.get("paradas") or []:
+            order = stop.get("orden", "•")
+            condition = stop.get("condicion") or "ninguna"
+            threat_badge = (
                 ' <span class="rs-badge rs-badge--red">En zona Cotopaxi</span>'
-                if p.get("dentro_amenaza")
+                if stop.get("dentro_amenaza")
                 else ""
             )
-            paradas_html += (
+            stops_html += (
                 f'<div class="rs-stop">'
-                f'<span class="rs-stop-num">{_e(orden)}</span>'
-                f'<span><strong>{_e(p.get("nombre", ""))}</strong> · {_e(cond)}</span>'
-                f"{alerta_amenaza}"
+                f'<span class="rs-stop-num">{_escape_html(order)}</span>'
+                f'<span><strong>{_escape_html(stop.get("nombre", ""))}</strong> · {_escape_html(condition)}</span>'
+                f"{threat_badge}"
                 f"</div>"
             )
-        cierre = viaje.get("cierre") or {}
-        cierre_txt = (
-            f"{cierre.get('id', '')} — {cierre.get('nombre', '')}".strip(" —")
+        closing = trip.get("cierre") or {}
+        closing_text = (
+            f"{closing.get('id', '')} — {closing.get('nombre', '')}".strip(" —")
         )
-        v_dist = viaje.get("distancia_km")
-        v_min = viaje.get("tiempo_total_min")
-        v_meta = []
-        if isinstance(v_dist, (int, float)):
-            v_meta.append(f"{v_dist:.2f} km")
-        if isinstance(v_min, (int, float)):
-            v_meta.append(f"{v_min:.1f} min")
+        trip_dist = trip.get("distancia_km")
+        trip_min = trip.get("tiempo_total_min")
+        trip_meta = []
+        if isinstance(trip_dist, (int, float)):
+            trip_meta.append(f"{trip_dist:.2f} km")
+        if isinstance(trip_min, (int, float)):
+            trip_meta.append(f"{trip_min:.1f} min")
 
-        viajes_html += f"""
+        trips_html += f"""
         <div class="rs-trip">
           <div class="rs-trip-head">
-            <span class="rs-card-title">Viaje {_e(viaje.get("numero", 1))}</span>
-            <span class="rs-badge rs-badge--blue">Ocupación {_e(viaje.get("ocupacion", 0))}/{_e(capacidad)} · {_e(" · ".join(v_meta))}</span>
+            <span class="rs-card-title">Viaje {_escape_html(trip.get("numero", 1))}</span>
+            <span class="rs-badge rs-badge--blue">Ocupación {_escape_html(trip.get("ocupacion", 0))}/{_escape_html(capacity)} · {_escape_html(" · ".join(trip_meta))}</span>
           </div>
-          <div class="rs-trip-stops">{paradas_html}</div>
+          <div class="rs-trip-stops">{stops_html}</div>
           <div class="rs-card-foot">
-            <span>Cierre: <strong>{_e(cierre_txt)}</strong></span>
-            <span>Cupo restante: {_e(cierre.get("cupo_restante", "—"))}</span>
+            <span>Cierre: <strong>{_escape_html(closing_text)}</strong></span>
+            <span>Cupo restante: {_escape_html(closing.get("cupo_restante", "—"))}</span>
           </div>
         </div>
         """
@@ -1157,134 +1159,136 @@ def _html_ruta_brigada(ev: dict[str, Any]) -> str:
     <div class="rs-card rs-card--highlight">
       <div class="rs-card-head">
         <div>
-          <div class="rs-card-title">Plan de recogida · {_e(vehiculo.title())}</div>
-          <div class="rs-card-sub">Base operativa: {_e(base_txt)}</div>
+          <div class="rs-card-title">Plan de recogida · {_escape_html(vehicle.title())}</div>
+          <div class="rs-card-sub">Base operativa: {_escape_html(base_text)}</div>
         </div>
-        <span class="rs-badge rs-badge--blue">Capacidad {_e(capacidad)} eq.</span>
+        <span class="rs-badge rs-badge--blue">Capacidad {_escape_html(capacity)} eq.</span>
       </div>
       <div class="rs-kpi-grid">
         <div class="rs-kpi">
           <div class="rs-kpi-label">Viajes</div>
-          <div class="rs-kpi-value">{_e(total.get("viajes", len(viajes)))}</div>
+          <div class="rs-kpi-value">{_escape_html(total.get("viajes", len(trips)))}</div>
           <div class="rs-kpi-note">Con retorno a base</div>
         </div>
         <div class="rs-kpi">
           <div class="rs-kpi-label">Personas</div>
-          <div class="rs-kpi-value">{_e(ev.get("personas", 0))}</div>
-          <div class="rs-kpi-note">{_e(ev.get("sillas_ruedas", 0))} silla(s) (2 eq.)</div>
+          <div class="rs-kpi-value">{_escape_html(event.get("people_count", 0))}</div>
+          <div class="rs-kpi-note">{_escape_html(event.get("wheelchairs_count", 0))} silla(s) (2 eq.)</div>
         </div>
         <div class="rs-kpi">
           <div class="rs-kpi-label">Distancia</div>
-          <div class="rs-kpi-value">{_e(dist_txt)}</div>
+          <div class="rs-kpi-value">{_escape_html(distance_text)}</div>
           <div class="rs-kpi-note">Recorrido seguro</div>
         </div>
         <div class="rs-kpi">
           <div class="rs-kpi-label">Tiempo total</div>
-          <div class="rs-kpi-value">{_e(tiempo_txt)}</div>
+          <div class="rs-kpi-value">{_escape_html(time_text)}</div>
           <div class="rs-kpi-note">Incluye abordaje</div>
         </div>
       </div>
-      {viajes_html}
+      {trips_html}
     </div>
     """
 
 
-def _html_punto_encuentro(ev: dict[str, Any]) -> str:
-    lugar = ev.get("lugar") or {}
-    cap = lugar.get("capacidad")
-    cap_txt = f"{int(cap):,} personas" if isinstance(cap, (int, float)) else "—"
-    lat = lugar.get("lat")
-    lon = lugar.get("lon")
-    coord_txt = (
+def _build_meeting_point_html(event: dict[str, Any]) -> str:
+    """Construye la tarjeta HTML de un punto seguro consultado."""
+    place = event.get("place") or {}
+    capacity = place.get("capacidad")
+    capacity_text = f"{int(capacity):,} personas" if isinstance(capacity, (int, float)) else "—"
+    lat = place.get("lat")
+    lon = place.get("lon")
+    coord_text = (
         f"{lat:.5f}, {lon:.5f}"
         if isinstance(lat, (int, float)) and isinstance(lon, (int, float))
         else "—"
     )
-    sim = lugar.get("similitud")
-    sim_txt = f"Coincidencia {sim:.0%}" if isinstance(sim, (int, float)) else "Punto seguro"
+    similarity = place.get("similitud")
+    similarity_text = f"Coincidencia {similarity:.0%}" if isinstance(similarity, (int, float)) else "Punto seguro"
 
     return f"""
     <div class="rs-card rs-card--highlight">
       <div class="rs-card-head">
         <div>
-          <div class="rs-card-title">{_e(lugar.get("id", ""))} — {_e(lugar.get("nombre", ""))}</div>
-          <div class="rs-card-sub">{_e(lugar.get("direccion") or lugar.get("tipo", ""))}</div>
+          <div class="rs-card-title">{_escape_html(place.get("id", ""))} — {_escape_html(place.get("nombre", ""))}</div>
+          <div class="rs-card-sub">{_escape_html(place.get("direccion") or place.get("tipo", ""))}</div>
         </div>
-        <span class="rs-badge rs-badge--green">{_e(sim_txt)}</span>
+        <span class="rs-badge rs-badge--green">{_escape_html(similarity_text)}</span>
       </div>
       <div class="rs-card-foot" style="border-top:none;padding-top:0;margin-top:0.2rem;">
-        <span>Tipo: <strong>{_e(lugar.get("tipo", "Punto seguro"))}</strong></span>
-        <span>Capacidad: <strong>{_e(cap_txt)}</strong></span>
-        <span class="rs-mono">{_e(coord_txt)}</span>
+        <span>Tipo: <strong>{_escape_html(place.get("tipo", "Punto seguro"))}</strong></span>
+        <span>Capacidad: <strong>{_escape_html(capacity_text)}</strong></span>
+        <span class="rs-mono">{_escape_html(coord_text)}</span>
       </div>
     </div>
     """
 
 
-def _html_lista_brigada(ev: dict[str, Any]) -> str:
-    registros = ev.get("registros") or []
-    faltantes = ev.get("faltantes") or []
-    requiere_rev = bool(ev.get("requiere_revision"))
-    badge_cls = "rs-badge--amber" if requiere_rev else "rs-badge--green"
-    badge_txt = "Requiere revisión" if requiere_rev else "Lectura completa"
+def _build_brigade_list_html(event: dict[str, Any]) -> str:
+    """Construye la tabla HTML con los registros leídos de una lista manuscrita."""
+    records = event.get("records") or []
+    missing = event.get("missing") or []
+    requires_review = bool(event.get("requires_review"))
+    badge_class = "rs-badge--amber" if requires_review else "rs-badge--green"
+    badge_text = "Requiere revisión" if requires_review else "Lectura completa"
 
-    filas_html = ""
-    for i, reg in enumerate(registros, start=1):
-        tel = reg.get("telefono")
-        tel_html = (
-            f'<span class="rs-mono">{_e(tel)}</span>'
-            if tel
+    rows_html = ""
+    for idx, record in enumerate(records, start=1):
+        phone = record.get("telefono")
+        phone_html = (
+            f'<span class="rs-mono">{_escape_html(phone)}</span>'
+            if phone
             else '<span class="rs-badge rs-badge--neutral">Sin teléfono</span>'
         )
-        cant = reg.get("cantidad")
-        cant_html = _e(cant) if cant is not None else '<span class="rs-badge rs-badge--amber">Pendiente</span>'
-        direccion = reg.get("direccion")
-        dir_html = _e(direccion) if direccion else '<span class="rs-badge rs-badge--amber">Pendiente</span>'
-        cond = reg.get("condicion") or "ninguna"
-        sillas = int(reg.get("sillas_ruedas") or 0)
-        filas_html += (
+        quantity = record.get("cantidad")
+        quantity_html = _escape_html(quantity) if quantity is not None else '<span class="rs-badge rs-badge--amber">Pendiente</span>'
+        address = record.get("direccion")
+        address_html = _escape_html(address) if address else '<span class="rs-badge rs-badge--amber">Pendiente</span>'
+        condition = record.get("condicion") or "ninguna"
+        wheelchairs = int(record.get("sillas_ruedas") or 0)
+        rows_html += (
             "<tr>"
-            f"<td>{i}</td>"
-            f"<td><strong>{_e(reg.get('nombre') or 'Sin nombre')}</strong></td>"
-            f"<td>{dir_html}</td>"
-            f"<td>{_e(cond)}</td>"
-            f"<td>{cant_html}</td>"
-            f"<td>{sillas}</td>"
-            f"<td>{tel_html}</td>"
+            f"<td>{idx}</td>"
+            f"<td><strong>{_escape_html(record.get('nombre') or 'Sin nombre')}</strong></td>"
+            f"<td>{address_html}</td>"
+            f"<td>{_escape_html(condition)}</td>"
+            f"<td>{quantity_html}</td>"
+            f"<td>{wheelchairs}</td>"
+            f"<td>{phone_html}</td>"
             "</tr>"
         )
 
-    personas = ev.get("personas_en_filas_detectadas")
-    personas_txt = str(personas) if personas is not None else "Por confirmar"
+    people_count = event.get("detected_people")
+    people_text = str(people_count) if people_count is not None else "Por confirmar"
     extra_meta = []
-    if ev.get("vehiculo"):
-        extra_meta.append(f"Vehículo: {ev['vehiculo']}")
-    if ev.get("base"):
-        extra_meta.append(f"Base: {ev['base']}")
-    meta_txt = " · ".join(extra_meta) or "Lista manuscrita procesada"
+    if event.get("vehicle"):
+        extra_meta.append(f"Vehículo: {event['vehicle']}")
+    if event.get("base"):
+        extra_meta.append(f"Base: {event['base']}")
+    meta_text = " · ".join(extra_meta) or "Lista manuscrita procesada"
 
-    aviso_faltantes = ""
-    if faltantes:
-        oblig = [f for f in faltantes if f.get("obligatorio")]
-        opt = [f for f in faltantes if not f.get("obligatorio")]
-        partes = []
-        if oblig:
-            campos = ", ".join(sorted({str(f.get("etiqueta", "")) for f in oblig}))
-            partes.append(f"<strong>Datos obligatorios pendientes:</strong> {_e(campos)}.")
-        if opt:
-            partes.append("Algunos registros no tienen teléfono (dato informativo, no bloquea la ruta).")
-        aviso_faltantes = (
-            f'<div class="rs-callout rs-callout--amber">{" ".join(partes)}</div>'
+    missing_alert_html = ""
+    if missing:
+        required_items = [item for item in missing if item.get("obligatorio")]
+        optional_items = [item for item in missing if not item.get("obligatorio")]
+        parts = []
+        if required_items:
+            fields = ", ".join(sorted({str(item.get("etiqueta", "")) for item in required_items}))
+            parts.append(f"<strong>Datos obligatorios pendientes:</strong> {_escape_html(fields)}.")
+        if optional_items:
+            parts.append("Algunos registros no tienen teléfono (dato informativo, no bloquea la ruta).")
+        missing_alert_html = (
+            f'<div class="rs-callout rs-callout--amber">{" ".join(parts)}</div>'
         )
 
     return f"""
     <div class="rs-card rs-card--highlight">
       <div class="rs-card-head">
         <div>
-          <div class="rs-card-title">Registros extraídos ({_e(ev.get("filas_detectadas", len(registros)))} filas · {_e(personas_txt)} pers. · {_e(ev.get("sillas_ruedas_en_filas_detectadas", 0))} sillas)</div>
-          <div class="rs-card-sub">{_e(meta_txt)}</div>
+          <div class="rs-card-title">Registros extraídos ({_escape_html(event.get("detected_rows", len(records)))} filas · {_escape_html(people_text)} pers. · {_escape_html(event.get("detected_wheelchairs", 0))} sillas)</div>
+          <div class="rs-card-sub">{_escape_html(meta_text)}</div>
         </div>
-        <span class="rs-badge {badge_cls}">{_e(badge_txt)}</span>
+        <span class="rs-badge {badge_class}">{_escape_html(badge_text)}</span>
       </div>
       <div class="rs-table-wrap">
         <table class="rs-table">
@@ -1299,43 +1303,45 @@ def _html_lista_brigada(ev: dict[str, Any]) -> str:
               <th>Teléfono</th>
             </tr>
           </thead>
-          <tbody>{filas_html}</tbody>
+          <tbody>{rows_html}</tbody>
         </table>
       </div>
-      {aviso_faltantes}
+      {missing_alert_html}
     </div>
     """
 
 
-def _html_registro_confirmado(ev: dict[str, Any]) -> str:
-    reg = ev.get("registro") or {}
-    dest = ev.get("destino") or {}
+def _build_confirmed_registration_html(event: dict[str, Any]) -> str:
+    """Construye la tarjeta HTML de confirmación de un evacuado registrado."""
+    record = event.get("record") or {}
+    destination = event.get("destination") or {}
     return f"""
     <div class="rs-card rs-card--highlight">
       <div class="rs-card-head">
         <div>
-          <div class="rs-card-title">Evacuado registrado · {_e(reg.get("nombre", ""))}</div>
-          <div class="rs-card-sub">Destino: {_e(reg.get("punto_seguro_destino", ""))}</div>
+          <div class="rs-card-title">Evacuado registrado · {_escape_html(record.get("nombre", ""))}</div>
+          <div class="rs-card-sub">Destino: {_escape_html(record.get("punto_seguro_destino", ""))}</div>
         </div>
         <span class="rs-badge rs-badge--green">Cupo descontado</span>
       </div>
       <div class="rs-callout rs-callout--green" style="margin-top:0;">
-        Recogida: <strong>{_e(reg.get("punto_recogida", ""))}</strong> ·
-        Condición: <strong>{_e(reg.get("condicion", ""))}</strong> ·
-        Hora: <strong>{_e(reg.get("hora_llegada", ""))}</strong> ·
-        Brigadista: <strong>{_e(reg.get("brigadista", ""))}</strong>
+        Recogida: <strong>{_escape_html(record.get("punto_recogida", ""))}</strong> ·
+        Condición: <strong>{_escape_html(record.get("condicion", ""))}</strong> ·
+        Hora: <strong>{_escape_html(record.get("hora_llegada", ""))}</strong> ·
+        Brigadista: <strong>{_escape_html(record.get("brigadista", ""))}</strong>
       </div>
       <div class="rs-card-foot">
-        <span>Cupo restante en {_e(dest.get("id", ""))}: <strong>{_e(dest.get("cupo_restante", "—"))}</strong></span>
-        <span class="rs-mono">{_e(ev.get("archivo", "registro_evacuados.txt"))}</span>
+        <span>Cupo restante en {_escape_html(destination.get("id", ""))}: <strong>{_escape_html(destination.get("cupo_restante", "—"))}</strong></span>
+        <span class="rs-mono">{_escape_html(event.get("file_path", "registro_evacuados.txt"))}</span>
       </div>
     </div>
     """
 
 
-def _html_registro_faltantes(ev: dict[str, Any]) -> str:
-    faltan = set(ev.get("faltan") or [])
-    campos = [
+def _build_missing_registration_html(event: dict[str, Any]) -> str:
+    """Construye la lista de verificación HTML cuando faltan campos de registro."""
+    missing = set(event.get("missing") or [])
+    fields = [
         ("nombre", "Nombre de la persona"),
         ("punto_recogida", "Punto de recogida"),
         ("condicion", "Condición"),
@@ -1344,13 +1350,13 @@ def _html_registro_faltantes(ev: dict[str, Any]) -> str:
         ("brigadista", "Nombre del brigadista"),
     ]
     items_html = ""
-    for clave, etiqueta in campos:
-        falta = clave in faltan
-        cls = "rs-check-item--missing" if falta else "rs-check-item--ok"
-        marca = "Falta" if falta else "OK"
+    for key, label in fields:
+        is_missing = key in missing
+        css_class = "rs-check-item--missing" if is_missing else "rs-check-item--ok"
+        status_mark = "Falta" if is_missing else "OK"
         items_html += (
-            f'<div class="rs-check-item {cls}">'
-            f"<span>{marca}</span><span>· {_e(etiqueta)}</span>"
+            f'<div class="rs-check-item {css_class}">'
+            f"<span>{status_mark}</span><span>· {_escape_html(label)}</span>"
             f"</div>"
         )
     return f"""
@@ -1367,46 +1373,48 @@ def _html_registro_faltantes(ev: dict[str, Any]) -> str:
     """
 
 
-def _html_citas_normativa(ev: dict[str, Any]) -> str:
-    chips = ""
-    for cita in ev.get("citas") or []:
-        chips += (
+def _build_regulation_citations_html(event: dict[str, Any]) -> str:
+    """Construye las etiquetas HTML con las citas de normativa recuperadas."""
+    chips_html = ""
+    for citation in event.get("citations") or []:
+        chips_html += (
             f'<span class="rs-cite-chip">'
-            f"<strong>Sec. {_e(cita.get('seccion', ''))}</strong> · {_e(cita.get('documento', ''))}"
+            f"<strong>Sec. {_escape_html(citation.get('section', ''))}</strong> · {_escape_html(citation.get('document', ''))}"
             f"</span>"
         )
-    return f'<div class="rs-citations">{chips}</div>'
+    return f'<div class="rs-citations">{chips_html}</div>'
 
 
-def _html_alerta(ev: dict[str, Any]) -> str:
-    tipo = ev.get("tipo")
-    error = ev.get("error", "")
-    mensaje = ev.get("mensaje", "")
-    if tipo == "sin_informacion":
+def _build_alert_html(event: dict[str, Any]) -> str:
+    """Construye el recuadro HTML para alertas de tool o falta de contexto."""
+    event_type = event.get("type")
+    error_code = event.get("error", "")
+    message = event.get("message", "")
+    if event_type == "no_information":
         return (
             '<div class="rs-callout rs-callout--amber">'
             "<strong>Fuera del protocolo entregado:</strong> No se generó respuesta con conocimiento externo. "
             "Ante una emergencia real, comunícate con el <strong>ECU 911</strong>."
             "</div>"
         )
-    criticos = {"sin_cupo", "sin_ruta", "imagen_borrosa", "sin_registros_legibles"}
-    cls = "rs-callout--red" if error in criticos else "rs-callout--amber"
-    return f'<div class="rs-callout {cls}">{_e(mensaje)}</div>'
+    critical_errors = {"sin_cupo", "sin_ruta", "imagen_borrosa", "sin_registros_legibles"}
+    css_class = "rs-callout--red" if error_code in critical_errors else "rs-callout--amber"
+    return f'<div class="rs-callout {css_class}">{_escape_html(message)}</div>'
 
 
-def _renderizar_desambiguacion(
-    ev: dict[str, Any],
+def _render_disambiguation(
+    event: dict[str, Any],
     *,
     msg_idx: int,
-    ev_idx: int,
-    es_ultimo: bool,
+    event_idx: int,
+    is_last: bool,
 ) -> str | None:
     """Renderiza alternativas de ubicación o punto seguro como tarjetas seleccionables."""
-    candidatos = ev.get("candidatos") or []
-    if not candidatos:
+    candidates = event.get("candidates") or []
+    if not candidates:
         return None
-    tipo = ev.get("tipo")
-    es_lugar = tipo == "desambiguacion_lugar"
+    event_type = event.get("type")
+    is_place = event_type == "place_disambiguation"
 
     st.markdown(
         """
@@ -1423,105 +1431,105 @@ def _renderizar_desambiguacion(
         unsafe_allow_html=True,
     )
 
-    elegido: str | None = None
-    cols = st.columns(min(len(candidatos), 2), gap="small")
-    for c_idx, cand in enumerate(candidatos[:4]):
-        col = cols[c_idx % len(cols)]
+    selected_prompt: str | None = None
+    cols = st.columns(min(len(candidates), 2), gap="small")
+    for cand_idx, candidate in enumerate(candidates[:4]):
+        col = cols[cand_idx % len(cols)]
         with col:
-            if es_lugar:
-                cid = cand.get("id", "")
-                nombre = cand.get("nombre", "")
-                titulo = f"{cid} — {nombre}".strip(" —")
-                detalle_partes = []
-                if cand.get("direccion"):
-                    detalle_partes.append(str(cand["direccion"]))
-                if cand.get("capacidad"):
-                    detalle_partes.append(f"Capacidad: {int(cand['capacidad']):,}")
-                detalle = " · ".join(detalle_partes) or "Punto seguro oficial"
-                prompt_sel = f"Elijo el punto seguro {cid} — {nombre}".strip()
-                etiqueta_btn = f"Seleccionar {cid or nombre}"
+            if is_place:
+                place_id = candidate.get("id", "")
+                name = candidate.get("nombre", "")
+                title = f"{place_id} — {name}".strip(" —")
+                detail_parts = []
+                if candidate.get("direccion"):
+                    detail_parts.append(str(candidate["direccion"]))
+                if candidate.get("capacidad"):
+                    detail_parts.append(f"Capacidad: {int(candidate['capacidad']):,}")
+                detail = " · ".join(detail_parts) or "Punto seguro oficial"
+                prompt_selection = f"Elijo el punto seguro {place_id} — {name}".strip()
+                button_label = f"Seleccionar {place_id or name}"
             else:
-                nombre = cand.get("nombre", "Ubicación")
-                titulo = nombre
-                fuente = cand.get("fuente", "")
-                lat = cand.get("lat")
-                lon = cand.get("lon")
+                name = candidate.get("nombre", "Ubicación")
+                title = name
+                source = candidate.get("fuente", "")
+                lat = candidate.get("lat")
+                lon = candidate.get("lon")
                 coord = (
                     f"{lat:.5f}, {lon:.5f}"
                     if isinstance(lat, (int, float)) and isinstance(lon, (int, float))
                     else ""
                 )
-                detalle = " · ".join(p for p in (fuente, coord) if p) or "Ubicación candidata"
-                prompt_sel = (
-                    f"Confirmo la ubicación: {nombre} ({lat}, {lon})"
+                detail = " · ".join(p for p in (source, coord) if p) or "Ubicación candidata"
+                prompt_selection = (
+                    f"Confirmo la ubicación: {name} ({lat}, {lon})"
                     if coord
-                    else f"Confirmo la ubicación: {nombre}"
+                    else f"Confirmo la ubicación: {name}"
                 )
-                etiqueta_btn = f"Elegir: {nombre[:28]}"
+                button_label = f"Elegir: {name[:28]}"
 
             st.markdown(
                 f"""
                 <div class="rs-choice-card">
-                  <div class="rs-choice-title">{_e(titulo)}</div>
-                  <div class="rs-choice-meta">{_e(detalle)}</div>
+                  <div class="rs-choice-title">{_escape_html(title)}</div>
+                  <div class="rs-choice-meta">{_escape_html(detail)}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
-            if es_ultimo:
+            if is_last:
                 if st.button(
-                    etiqueta_btn,
-                    key=f"desamb_{msg_idx}_{ev_idx}_{c_idx}",
+                    button_label,
+                    key=f"desamb_{msg_idx}_{event_idx}_{cand_idx}",
                     use_container_width=True,
                 ):
-                    elegido = prompt_sel
-    return elegido
+                    selected_prompt = prompt_selection
+    return selected_prompt
 
 
-def renderizar_tarjetas_turno(
-    eventos: list[dict[str, Any]],
+def render_turn_cards(
+    events: list[dict[str, Any]],
     *,
     msg_idx: int,
-    es_ultimo: bool,
+    is_last: bool,
 ) -> str | None:
     """Renderiza todas las tarjetas estructuradas de un turno del asistente."""
-    if not eventos:
+    if not events:
         return None
-    prompt_seleccionado: str | None = None
-    for ev_idx, ev in enumerate(eventos):
-        tipo = ev.get("tipo")
-        if tipo == "ruta_evacuacion":
-            st.markdown(_html_ruta_evacuacion(ev), unsafe_allow_html=True)
-        elif tipo == "ruta_brigada":
-            st.html(_html_ruta_brigada(ev))
-        elif tipo == "punto_encuentro":
-            st.markdown(_html_punto_encuentro(ev), unsafe_allow_html=True)
-        elif tipo == "lista_brigada":
-            st.markdown(_html_lista_brigada(ev), unsafe_allow_html=True)
-        elif tipo == "registro_confirmado":
-            st.markdown(_html_registro_confirmado(ev), unsafe_allow_html=True)
-        elif tipo == "registro_faltantes":
-            st.markdown(_html_registro_faltantes(ev), unsafe_allow_html=True)
-        elif tipo == "citas_normativa":
-            st.markdown(_html_citas_normativa(ev), unsafe_allow_html=True)
-        elif tipo in ("sin_informacion", "alerta_tool"):
-            st.markdown(_html_alerta(ev), unsafe_allow_html=True)
-        elif tipo in ("desambiguacion_lugar", "desambiguacion_ubicacion"):
-            elegido = _renderizar_desambiguacion(
-                ev,
+    selected_prompt: str | None = None
+    for event_idx, event in enumerate(events):
+        event_type = event.get("type")
+        if event_type == "evacuation_route":
+            st.markdown(_build_evacuation_route_html(event), unsafe_allow_html=True)
+        elif event_type == "brigade_route":
+            st.html(_build_brigade_route_html(event))
+        elif event_type == "meeting_point":
+            st.markdown(_build_meeting_point_html(event), unsafe_allow_html=True)
+        elif event_type == "brigade_list":
+            st.markdown(_build_brigade_list_html(event), unsafe_allow_html=True)
+        elif event_type == "registration_confirmed":
+            st.markdown(_build_confirmed_registration_html(event), unsafe_allow_html=True)
+        elif event_type == "registration_missing":
+            st.markdown(_build_missing_registration_html(event), unsafe_allow_html=True)
+        elif event_type == "regulation_citations":
+            st.markdown(_build_regulation_citations_html(event), unsafe_allow_html=True)
+        elif event_type in ("no_information", "tool_alert"):
+            st.markdown(_build_alert_html(event), unsafe_allow_html=True)
+        elif event_type in ("place_disambiguation", "location_disambiguation"):
+            chosen = _render_disambiguation(
+                event,
                 msg_idx=msg_idx,
-                ev_idx=ev_idx,
-                es_ultimo=es_ultimo,
+                event_idx=event_idx,
+                is_last=is_last,
             )
-            if elegido:
-                prompt_seleccionado = elegido
-    return prompt_seleccionado
+            if chosen:
+                selected_prompt = chosen
+    return selected_prompt
 
 
 # ---------------------------------------------------------------------------
 # Panel del mapa
 # ---------------------------------------------------------------------------
-def renderizar_panel_mapa(ruta_mapa: str) -> None:
+def render_map_panel(map_path: str) -> None:
     """Renderiza el visor de mapa interactivo Folium y su leyenda."""
     st.subheader("Mapa de la última ruta")
     st.markdown(
@@ -1536,23 +1544,23 @@ def renderizar_panel_mapa(ruta_mapa: str) -> None:
         unsafe_allow_html=True,
     )
     try:
-        html_mapa = leer_mapa_html(ruta_mapa)
+        map_html = read_map_html(map_path)
     except (OSError, ValueError) as exc:
         st.error(f"No se pudo abrir el mapa: {exc}")
         return
 
-    components.html(html_mapa, height=580, scrolling=True)
+    components.html(map_html, height=580, scrolling=True)
 
 
 __all__ = [
     "BRAND_SVG",
-    "ESTILOS_CSS",
-    "inyectar_estilos",
-    "renderizar_cabecera",
-    "renderizar_estado_carga",
-    "renderizar_estado_vacio",
-    "renderizar_identidad_sidebar",
-    "renderizar_panel_mapa",
-    "renderizar_resumen_cupos",
-    "renderizar_tarjetas_turno",
+    "CUSTOM_CSS",
+    "inject_styles",
+    "render_capacity_summary",
+    "render_empty_state",
+    "render_header",
+    "render_map_panel",
+    "render_sidebar_identity",
+    "render_turn_cards",
+    "render_upload_status",
 ]

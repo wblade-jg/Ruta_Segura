@@ -33,22 +33,23 @@ from . import maps
 from .core import (
     GeocodeResult,
     GraphAccess,
-    Persona,
+    Person,
     SafePoint,
     TripPlan,
     TripStop,
-    error_tool,
-    json_compacto,
+    compact_json,
+    normalize_text,
+    tool_error,
 )
-from .geocoding import Geocoder, normalizar
+from .geocoding import Geocoder
 from .graph import (
     get_network,
     nearest_node,
-    nodos_alcanzables_desde,
-    nodos_que_alcazan,
+    nodes_reaching_targets,
     path_coords,
     path_length,
     path_time_minutes,
+    reachable_nodes_from,
     route_crosses_threat,
 )
 
@@ -63,166 +64,174 @@ except ImportError:  # pragma: no cover - permite usar las tools sin LangChain
 # ---------------------------------------------------------------------------
 # Índice de lugares inyectable (agente de Lugares)
 # ---------------------------------------------------------------------------
-_INDICE_LUGARES: Any | None = None
+_PLACES_INDEX: Any | None = None
 
 
-def configurar_indice_lugares(place_index: Any | None) -> None:
+def configure_places_index(place_index: Any | None) -> None:
     """Inyecta (o limpia) el índice de lugares que usa la cascada del Geocoder.
 
     El agente de Lugares pasa un ``ChromaPlaceIndex`` ya filtrado. Si la
     colección no está disponible, se llama con ``None`` y las rutas siguen
     usando el catálogo local.
     """
-    global _INDICE_LUGARES
-    _INDICE_LUGARES = place_index
+    global _PLACES_INDEX
+    _PLACES_INDEX = place_index
 
 
-def _crear_geocoder(*, usar_red: bool = True) -> Geocoder:
+def _create_geocoder(*, use_network: bool = True) -> Geocoder:
     """Geocoder de las tools, con el índice de lugares inyectado si existe."""
-    return Geocoder(usar_red=usar_red, place_index=_INDICE_LUGARES)
+    return Geocoder(use_network=use_network, place_index=_PLACES_INDEX)
 
 
 # ---------------------------------------------------------------------------
 # Utilidades de entrada y salida
 # ---------------------------------------------------------------------------
-_json = json_compacto
-_error = error_tool
-
-
-def _detalle_geo(nombre: str, geo: GeocodeResult) -> dict[str, Any]:
-    detalle: dict[str, Any] = {
-        "nombre": nombre,
-        "error": "desambiguacion" if geo.necesita_desambiguacion else "geocodificacion",
-        "mensaje": geo.mensaje,
+def _geocode_error_detail(name: str, geo: GeocodeResult) -> dict[str, Any]:
+    """Construye el detalle estructurado de un error de geocodificación."""
+    detail: dict[str, Any] = {
+        "nombre": name,
+        "error": "desambiguacion" if geo.needs_disambiguation else "geocodificacion",
+        "mensaje": geo.message,
     }
-    if geo.candidatos:
-        detalle["candidatos"] = [
+    if geo.candidates:
+        detail["candidatos"] = [
             {
                 "nombre": c.get("nombre"),
                 "lat": round(float(c["lat"]), 6),
                 "lon": round(float(c["lon"]), 6),
                 "fuente": c.get("fuente", ""),
             }
-            for c in geo.candidatos[:5]
+            for c in geo.candidates[:5]
         ]
-    return detalle
+    return detail
 
 
-def _normalizar_vehiculo(vehiculo: Optional[str]) -> Optional[str]:
-    if not vehiculo:
+def _normalize_vehicle(vehicle: Optional[str]) -> Optional[str]:
+    """Normaliza el tipo de vehículo de brigada al catálogo permitido."""
+    if not vehicle:
         return None
-    n = normalizar(vehiculo)
-    if "camioneta" in n:
+    normalized = normalize_text(vehicle)
+    if "camioneta" in normalized:
         return "camioneta doble cabina"
-    if "furgoneta" in n or "van" in n or "adaptada" in n:
+    if "furgoneta" in normalized or "van" in normalized or "adaptada" in normalized:
         return "furgoneta adaptada"
     return None
 
 
-def _como_lista(personas: Any) -> list[dict[str, Any]]:
-    if personas is None:
+def _as_person_list(people: Any) -> list[dict[str, Any]]:
+    """Convierte la entrada de personas (str JSON, dict o lista) en lista de dicts."""
+    if people is None:
         return []
-    if isinstance(personas, str):
+    if isinstance(people, str):
         try:
-            personas = json.loads(personas)
+            people = json.loads(people)
         except ValueError:
             return []
-    if isinstance(personas, dict):
-        return [personas]
-    if isinstance(personas, (list, tuple)):
-        return [p for p in personas if isinstance(p, dict)]
+    if isinstance(people, dict):
+        return [people]
+    if isinstance(people, (list, tuple)):
+        return [p for p in people if isinstance(p, dict)]
     return []
 
 
-def _expandir_personas(personas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def expand_people(people: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Expande ``cantidad`` (p. ej. 'Familia Cando (3)') respetando ``sillas_ruedas``."""
-    expandidas: list[dict[str, Any]] = []
-    conteo_nombres: dict[str, int] = {}
-    for idx_fila, p in enumerate(personas, start=1):
-        base_nombre = str(p.get("nombre") or f"Grupo {idx_fila}")
-        conteo_nombres[base_nombre] = conteo_nombres.get(base_nombre, 0) + 1
+    expanded: list[dict[str, Any]] = []
+    name_counts: dict[str, int] = {}
+    for row_idx, item in enumerate(people, start=1):
+        base_name = str(item.get("nombre") or f"Grupo {row_idx}")
+        name_counts[base_name] = name_counts.get(base_name, 0) + 1
 
-    for idx_fila, p in enumerate(personas, start=1):
-        cantidad_raw = p.get("cantidad")
-        if cantidad_raw in (None, ""):
-            cantidad_raw = p.get("cantidad_personas", 1)
+    for row_idx, item in enumerate(people, start=1):
+        raw_qty = item.get("cantidad")
+        if raw_qty in (None, ""):
+            raw_qty = item.get("cantidad_personas", 1)
         try:
-            cantidad = int(cantidad_raw or 1)
+            quantity = int(raw_qty or 1)
         except (TypeError, ValueError):
-            cantidad = 1
-        cantidad = max(1, cantidad)
+            quantity = 1
+        quantity = max(1, quantity)
 
-        sillas_raw = p.get("sillas_ruedas")
-        sillas_explicito = sillas_raw not in (None, "")
+        raw_wheelchairs = item.get("sillas_ruedas")
+        has_explicit_wheelchairs = raw_wheelchairs not in (None, "")
         try:
-            sillas = max(0, min(cantidad, int(sillas_raw))) if sillas_explicito else None
+            wheelchairs = (
+                max(0, min(quantity, int(raw_wheelchairs)))
+                if has_explicit_wheelchairs
+                else None
+            )
         except (TypeError, ValueError):
-            sillas_explicito = False
-            sillas = None
+            has_explicit_wheelchairs = False
+            wheelchairs = None
 
-        cond_original = str(p.get("condicion") or "ninguna")
-        cond_lower = cond_original.lower()
-        tiene_marca_silla = (
-            "silla" in cond_lower or "wheelchair" in cond_lower or "ruedas" in cond_lower
+        original_condition = str(item.get("condicion") or "ninguna")
+        condition_lower = original_condition.lower()
+        has_wheelchair_marker = (
+            "silla" in condition_lower
+            or "wheelchair" in condition_lower
+            or "ruedas" in condition_lower
         )
-        base_nombre = str(p.get("nombre") or f"Grupo {idx_fila}")
-        grupo_id = (
-            f"{base_nombre} #{idx_fila}"
-            if conteo_nombres.get(base_nombre, 0) > 1
-            else base_nombre
+        base_name = str(item.get("nombre") or f"Grupo {row_idx}")
+        group_id = (
+            f"{base_name} #{row_idx}"
+            if name_counts.get(base_name, 0) > 1
+            else base_name
         )
 
-        for i in range(cantidad):
-            q = dict(p)
-            q.pop("cantidad", None)
-            q.pop("cantidad_personas", None)
-            q.pop("sillas_ruedas", None)
-            q["_grupo"] = grupo_id
-            if cantidad > 1:
-                q["nombre"] = f"{p.get('nombre', 'Persona')} ({i + 1}/{cantidad})"
+        for i in range(quantity):
+            expanded_item = dict(item)
+            expanded_item.pop("cantidad", None)
+            expanded_item.pop("cantidad_personas", None)
+            expanded_item.pop("sillas_ruedas", None)
+            expanded_item["_group"] = group_id
+            if quantity > 1:
+                expanded_item["nombre"] = f"{item.get('nombre', 'Persona')} ({i + 1}/{quantity})"
 
-            if sillas is not None:
-                if i < sillas:
-                    q["condicion"] = (
-                        cond_original if tiene_marca_silla else "silla de ruedas"
+            if wheelchairs is not None:
+                if i < wheelchairs:
+                    expanded_item["condicion"] = (
+                        original_condition if has_wheelchair_marker else "silla de ruedas"
                     )
-                elif tiene_marca_silla:
-                    q["condicion"] = "acompañante"
-            expandidas.append(q)
-    return expandidas
+                elif has_wheelchair_marker:
+                    expanded_item["condicion"] = "acompañante"
+            expanded.append(expanded_item)
+    return expanded
 
 
-def _resolver_punto(
+def _resolve_point(
     geocoder: Geocoder,
-    datos: dict[str, Any] | str,
+    data: dict[str, Any] | str,
     *,
-    usar_red: bool,
+    use_network: bool,
 ) -> GeocodeResult:
-    if isinstance(datos, str):
-        return geocoder.resolver(datos, permitir_red=usar_red)
-    if not isinstance(datos, dict):
+    """Resuelve un punto de entrada (texto o dict con dirección/coordenadas)."""
+    if isinstance(data, str):
+        return geocoder.resolve(data, allow_network=use_network)
+    if not isinstance(data, dict):
         return GeocodeResult(
             ok=False,
-            fuente="datos_invalidos",
-            mensaje="El origen debe ser un texto o un diccionario con nombre/dirección o lat/lon.",
+            source="datos_invalidos",
+            message="El origen debe ser un texto o un diccionario con nombre/dirección o lat/lon.",
         )
 
-    lat = datos.get("lat", datos.get("latitud"))
-    lon = datos.get("lon", datos.get("longitud", datos.get("lng")))
+    lat = data.get("lat", data.get("latitud"))
+    lon = data.get("lon", data.get("longitud", data.get("lng")))
     if lat == "":
         lat = None
     if lon == "":
         lon = None
-    texto = (
-        datos.get("direccion")
-        or datos.get("direccion_referencia")
-        or datos.get("referencia")
-        or datos.get("texto")
-        or datos.get("nombre")
+    text = (
+        data.get("direccion")
+        or data.get("direccion_referencia")
+        or data.get("referencia")
+        or data.get("texto")
+        or data.get("nombre")
     )
     if lat is not None and lon is not None:
-        return geocoder.resolver(texto=texto, lat=lat, lon=lon, permitir_red=usar_red)
-    return geocoder.resolver(texto, permitir_red=usar_red)
+        return geocoder.resolve(
+            text=text, lat=lat, lon=lon, allow_network=use_network
+        )
+    return geocoder.resolve(text, allow_network=use_network)
 
 
 # ---------------------------------------------------------------------------
@@ -231,333 +240,339 @@ def _resolver_punto(
 class _DistanceCache:
     """Dijkstra cacheado por nodo para armar matrices de distancias."""
 
-    def __init__(self, G: nx.Graph) -> None:
-        self.G = G
+    def __init__(self, graph: nx.Graph) -> None:
+        """Inicializa la caché de distancias sobre ``graph``."""
+        self.graph = graph
         self._lengths: dict[int, dict[int, float]] = {}
 
-    def lengths(self, nodo: int) -> dict[int, float]:
-        if nodo not in self._lengths:
-            self._lengths[nodo] = nx.single_source_dijkstra_path_length(
-                self.G, nodo, weight="length"
+    def lengths(self, node: int) -> dict[int, float]:
+        """Devuelve el diccionario de distancias mínimas desde ``node``."""
+        if node not in self._lengths:
+            self._lengths[node] = nx.single_source_dijkstra_path_length(
+                self.graph, node, weight="length"
             )
-        return self._lengths[nodo]
+        return self._lengths[node]
 
     def dist(self, a: int, b: int) -> float:
+        """Distancia en metros entre los nodos ``a`` y ``b``."""
         if a == b:
             return 0.0
         return float(self.lengths(a).get(b, math.inf))
 
 
-def _evaluar_orden(
-    orden: list[int],
+def _evaluate_order(
+    order: list[int],
     matrix: list[list[float]],
     safe_indices: list[tuple[SafePoint, int]],
     base_idx: int = 0,
 ) -> Optional[tuple[float, int]]:
     """Costo de un orden de recogida y el mejor punto seguro de cierre."""
-    if not orden:
+    if not order:
         return None
     total = 0.0
-    anterior = base_idx
-    for idx in orden:
-        tramo = matrix[anterior][idx]
-        if not math.isfinite(tramo):
+    previous = base_idx
+    for idx in order:
+        segment = matrix[previous][idx]
+        if not math.isfinite(segment):
             return None
-        total += tramo
-        anterior = idx
+        total += segment
+        previous = idx
 
     # La distancia de ida manda; el retorno solo desempata.
-    opciones: list[tuple[float, float, int]] = []
+    options: list[tuple[float, float, int]] = []
     for _, idx in safe_indices:
-        ida = matrix[anterior][idx]
-        vuelta = matrix[idx][base_idx]
-        if math.isfinite(ida) and math.isfinite(vuelta):
-            opciones.append((ida, ida + vuelta, idx))
-    if not opciones:
+        outbound = matrix[previous][idx]
+        inbound = matrix[idx][base_idx]
+        if math.isfinite(outbound) and math.isfinite(inbound):
+            options.append((outbound, outbound + inbound, idx))
+    if not options:
         return None
-    _, costo_mejor, idx_mejor = min(opciones, key=lambda x: (x[0], x[1]))
-    return total + costo_mejor, idx_mejor
+    _, best_cost, best_idx = min(options, key=lambda x: (x[0], x[1]))
+    return total + best_cost, best_idx
 
 
-def _vecino_mas_cercano(
+def _nearest_neighbor(
     matrix: list[list[float]], base_idx: int, indices: list[int]
 ) -> list[int]:
-    restantes = set(indices)
-    orden: list[int] = []
-    actual = base_idx
-    while restantes:
-        siguiente = min(restantes, key=lambda j: matrix[actual][j])
-        orden.append(siguiente)
-        restantes.remove(siguiente)
-        actual = siguiente
-    return orden
+    """Heurística constructiva del vecino más cercano."""
+    remaining = set(indices)
+    order: list[int] = []
+    current = base_idx
+    while remaining:
+        next_idx = min(remaining, key=lambda j: matrix[current][j])
+        order.append(next_idx)
+        remaining.remove(next_idx)
+        current = next_idx
+    return order
 
 
-def _dos_opt(
-    orden: list[int],
+def _two_opt(
+    order: list[int],
     matrix: list[list[float]],
     base_idx: int,
     safe_indices: Optional[list[tuple[SafePoint, int]]] = None,
 ) -> list[int]:
-    if len(orden) < 3:
-        return orden
+    """Mejora local 2-opt sobre un orden de recogida."""
+    if len(order) < 3:
+        return order
 
-    def costo(o: list[int]) -> float:
+    def order_cost(candidate_order: list[int]) -> float:
         if safe_indices is not None:
-            evaluado = _evaluar_orden(o, matrix, safe_indices, base_idx)
-            return evaluado[0] if evaluado is not None else math.inf
+            evaluated = _evaluate_order(candidate_order, matrix, safe_indices, base_idx)
+            return evaluated[0] if evaluated is not None else math.inf
         total = 0.0
-        anterior = base_idx
-        for idx in o:
-            total += matrix[anterior][idx]
-            anterior = idx
+        previous = base_idx
+        for idx in candidate_order:
+            total += matrix[previous][idx]
+            previous = idx
         return total
 
-    mejor = list(orden)
-    mejor_costo = costo(mejor)
-    mejorado = True
-    while mejorado:
-        mejorado = False
-        for i in range(len(mejor) - 1):
-            for j in range(i + 1, len(mejor)):
-                candidato = (
-                    mejor[:i] + list(reversed(mejor[i : j + 1])) + mejor[j + 1 :]
+    best = list(order)
+    best_cost = order_cost(best)
+    improved = True
+    while improved:
+        improved = False
+        for i in range(len(best) - 1):
+            for j in range(i + 1, len(best)):
+                candidate = (
+                    best[:i] + list(reversed(best[i : j + 1])) + best[j + 1 :]
                 )
-                c = costo(candidato)
-                if c + 1e-9 < mejor_costo:
-                    mejor, mejor_costo = candidato, c
-                    mejorado = True
-    return mejor
+                c = order_cost(candidate)
+                if c + 1e-9 < best_cost:
+                    best, best_cost = candidate, c
+                    improved = True
+    return best
 
 
-def _tsp_con_destino(
+def _tsp_with_destination(
     matrix: list[list[float]],
     safe_indices: list[tuple[SafePoint, int]],
-    n_personas: int,
+    num_people: int,
     base_idx: int = 0,
 ) -> tuple[Optional[tuple[float, list[int], int]], dict[str, Any]]:
     """TSP exacto por permutaciones (n <= 7) comparado con NN + 2-opt."""
-    person_indices = list(range(1, n_personas + 1))
+    person_indices = list(range(1, num_people + 1))
     if not person_indices or not safe_indices:
         return None, {}
 
-    exacto: Optional[tuple[float, list[int], int]] = None
-    if n_personas <= 7:
+    exact: Optional[tuple[float, list[int], int]] = None
+    if num_people <= 7:
         for perm in itertools.permutations(person_indices):
-            evaluado = _evaluar_orden(list(perm), matrix, safe_indices, base_idx)
-            if evaluado is None:
+            evaluated = _evaluate_order(list(perm), matrix, safe_indices, base_idx)
+            if evaluated is None:
                 continue
-            costo, destino = evaluado
-            if exacto is None or costo < exacto[0]:
-                exacto = (costo, list(perm), destino)
+            cost, dest_idx = evaluated
+            if exact is None or cost < exact[0]:
+                exact = (cost, list(perm), dest_idx)
 
-    nn = _vecino_mas_cercano(matrix, base_idx, person_indices)
-    nn = _dos_opt(nn, matrix, base_idx, safe_indices=safe_indices)
-    heur = _evaluar_orden(nn, matrix, safe_indices, base_idx)
-    heuristico = (heur[0], nn, heur[1]) if heur is not None else None
+    nn = _nearest_neighbor(matrix, base_idx, person_indices)
+    nn = _two_opt(nn, matrix, base_idx, safe_indices=safe_indices)
+    heur = _evaluate_order(nn, matrix, safe_indices, base_idx)
+    heuristic = (heur[0], nn, heur[1]) if heur is not None else None
 
-    elegido = exacto or heuristico
-    comparacion: dict[str, Any] = {
-        "exacto_km": round(exacto[0] / 1000.0, 3) if exacto else None,
-        "heuristica_km": round(heuristico[0] / 1000.0, 3) if heuristico else None,
+    chosen = exact or heuristic
+    comparison: dict[str, Any] = {
+        "exacto_km": round(exact[0] / 1000.0, 3) if exact else None,
+        "heuristica_km": round(heuristic[0] / 1000.0, 3) if heuristic else None,
         "ahorro_km": (
-            round((heuristico[0] - exacto[0]) / 1000.0, 3)
-            if exacto and heuristico
+            round((heuristic[0] - exact[0]) / 1000.0, 3)
+            if exact and heuristic
             else None
         ),
-        "metodo": "exacto" if exacto else "nn_2opt",
+        "metodo": "exacto" if exact else "nn_2opt",
     }
-    return elegido, comparacion
+    return chosen, comparison
 
 
 # ---------------------------------------------------------------------------
 # Tool 1: ruta_evacuacion
 # ---------------------------------------------------------------------------
-def _plan_evacuacion(
-    origen: dict[str, Any] | str,
-    a_pie: bool,
-    movilidad_reducida: bool,
+def plan_evacuation(
+    origin: dict[str, Any] | str,
+    on_foot: Optional[bool],
+    reduced_mobility: bool,
     *,
-    usar_red: bool = True,
+    use_network: bool = True,
 ) -> dict[str, Any]:
-    if a_pie is None:
-        return _error(
+    """Calcula la ruta de evacuación segura al punto con cupo más cercano."""
+    if on_foot is None:
+        return tool_error(
             "ruta_evacuacion",
             "datos_incompletos",
             "Falta indicar si la evacuación es a pie (a_pie=true/false).",
         )
 
-    geocoder = _crear_geocoder(usar_red=usar_red)
-    resultado = _resolver_punto(geocoder, origen, usar_red=usar_red)
-    if not resultado.ok:
-        etiqueta = (
-            origen if isinstance(origen, str) else origen.get("nombre", "origen")
+    geocoder = _create_geocoder(use_network=use_network)
+    geo_result = _resolve_point(geocoder, origin, use_network=use_network)
+    if not geo_result.ok:
+        label = (
+            origin if isinstance(origin, str) else origin.get("nombre", "origen")
         )
-        payload = _error(
+        payload = tool_error(
             "ruta_evacuacion",
-            "desambiguacion" if resultado.necesita_desambiguacion else "geocodificacion",
-            f"No pude ubicar «{etiqueta}»: {resultado.mensaje}",
+            "desambiguacion" if geo_result.needs_disambiguation else "geocodificacion",
+            f"No pude ubicar «{label}»: {geo_result.message}",
         )
-        if resultado.candidatos:
-            payload["candidatos"] = _detalle_geo(str(etiqueta), resultado)["candidatos"]
+        if geo_result.candidates:
+            payload["candidatos"] = _geocode_error_detail(str(label), geo_result)["candidatos"]
         return payload
 
-    assert resultado.lat is not None and resultado.lon is not None
-    lat, lon = resultado.lat, resultado.lon
-    if isinstance(origen, str):
-        nombre_origen = resultado.nombre or origen
+    assert geo_result.lat is not None and geo_result.lon is not None
+    lat, lon = geo_result.lat, geo_result.lon
+    if isinstance(origin, str):
+        origin_name = geo_result.name or origin
     else:
-        nombre_origen = (
-            origen.get("nombre")
-            or origen.get("direccion")
-            or resultado.nombre
+        origin_name = (
+            origin.get("nombre")
+            or origin.get("direccion")
+            or geo_result.name
             or "Origen"
         )
 
-    red = get_network()
-    registro = config.SafePointRegistry.instancia()
-    candidatos = registro.candidatos(requerir_cupo=True)
-    if not candidatos:
-        return _error(
+    network = get_network()
+    registry = config.SafePointRegistry.instance()
+    candidates = registry.candidates(require_capacity=True)
+    if not candidates:
+        return tool_error(
             "ruta_evacuacion",
             "sin_cupo",
             "No hay puntos seguros con cupo disponible dentro del área cubierta "
             "por los grafos de Los Chillos. No se inventaron destinos.",
         )
 
-    seguro = red.grafo(a_pie=a_pie, seguro=True)
-    completo = red.grafo(a_pie=a_pie, seguro=False)
+    safe_graph = network.get_graph(on_foot=bool(on_foot), safe=True)
+    complete_graph = network.get_graph(on_foot=bool(on_foot), safe=False)
 
-    destinos: dict[str, int] = {}
-    for punto in candidatos:
-        destinos[punto.id] = red.nodo_punto_seguro(
-            a_pie=a_pie,
-            lat=punto.lat,
-            lon=punto.lon,
-            nodos_permitidos=set(seguro.nodes),
+    destination_nodes: dict[str, int] = {}
+    for point in candidates:
+        destination_nodes[point.id] = network.safe_point_node(
+            on_foot=bool(on_foot),
+            lat=point.lat,
+            lon=point.lon,
+            allowed_nodes=set(safe_graph.nodes),
         )
 
-    permitidos = nodos_que_alcazan(seguro, set(destinos.values()))
-    if not permitidos:
-        return _error(
+    allowed_nodes = nodes_reaching_targets(safe_graph, set(destination_nodes.values()))
+    if not allowed_nodes:
+        return tool_error(
             "ruta_evacuacion",
             "sin_ruta",
             "No encontré una ruta segura desde el origen hasta ningún punto "
             "seguro con cupo. Revisa el punto de partida o usa otro modo.",
         )
-    acceso = red.resolver_acceso(
-        a_pie=a_pie,
+    access = network.resolve_access(
+        on_foot=bool(on_foot),
         lat=lat,
         lon=lon,
-        nodos_permitidos=permitidos,
+        allowed_nodes=allowed_nodes,
     )
 
-    longitudes = nx.single_source_dijkstra_path_length(
-        seguro, acceso.node, weight="length"
+    lengths = nx.single_source_dijkstra_path_length(
+        safe_graph, access.node, weight="length"
     )
 
-    mejor: Optional[tuple[float, SafePoint, int]] = None
-    for punto in candidatos:
-        nodo_destino = destinos[punto.id]
-        if nodo_destino not in longitudes:
+    best: Optional[tuple[float, SafePoint, int]] = None
+    for point in candidates:
+        dest_node = destination_nodes[point.id]
+        if dest_node not in lengths:
             continue
-        total = acceso.pre_length + float(longitudes[nodo_destino])
-        if mejor is None or total < mejor[0]:
-            mejor = (total, punto, nodo_destino)
+        total_dist = access.pre_length + float(lengths[dest_node])
+        if best is None or total_dist < best[0]:
+            best = (total_dist, point, dest_node)
 
-    if mejor is None:
-        return _error(
+    if best is None:
+        return tool_error(
             "ruta_evacuacion",
             "sin_ruta",
             "No encontré una ruta segura desde el origen hasta ningún punto "
             "seguro con cupo. Revisa el punto de partida o usa otro modo.",
         )
 
-    distancia_total_m, destino, destino_node = mejor
-    ruta_segura = nx.shortest_path(seguro, acceso.node, destino_node, weight="length")
-    ruta_completa = (
-        list(acceso.pre_path) + ruta_segura[1:]
-        if acceso.pre_path
-        else list(ruta_segura)
+    total_distance_m, destination, destination_node = best
+    safe_route = nx.shortest_path(safe_graph, access.node, destination_node, weight="length")
+    full_route = (
+        list(access.pre_path) + safe_route[1:]
+        if access.pre_path
+        else list(safe_route)
     )
 
     # Comparación obligatoria con el grafo completo.
-    completo_origen = nearest_node(completo, lat, lon)
-    completo_destino = nearest_node(completo, destino.lat, destino.lon)
-    comparacion: dict[str, Any] = {
+    complete_origin = nearest_node(complete_graph, lat, lon)
+    complete_dest = nearest_node(complete_graph, destination.lat, destination.lon)
+    comparison: dict[str, Any] = {
         "completo_km": None,
         "completo_cruza_cotopaxi": None,
-        "seguro_km": round(distancia_total_m / 1000.0, 3),
+        "seguro_km": round(total_distance_m / 1000.0, 3),
         "seguro_cruza_cotopaxi": (
-            route_crosses_threat(seguro, ruta_segura, red.threat)
-            or route_crosses_threat(completo, acceso.pre_path, red.threat)
+            route_crosses_threat(safe_graph, safe_route, network.threat)
+            or route_crosses_threat(complete_graph, access.pre_path, network.threat)
         ),
         "desvio_km": None,
         "filtro": "properties.nam == 'Cotopaxi'",
     }
-    ruta_completo: list[int] = []
+    complete_route: list[int] = []
     try:
-        ruta_completo = nx.shortest_path(
-            completo, completo_origen, completo_destino, weight="length"
+        complete_route = nx.shortest_path(
+            complete_graph, complete_origin, complete_dest, weight="length"
         )
-        completo_m = path_length(completo, ruta_completo)
-        comparacion["completo_km"] = round(completo_m / 1000.0, 3)
-        comparacion["completo_cruza_cotopaxi"] = route_crosses_threat(
-            completo, ruta_completo, red.threat
+        complete_m = path_length(complete_graph, complete_route)
+        comparison["completo_km"] = round(complete_m / 1000.0, 3)
+        comparison["completo_cruza_cotopaxi"] = route_crosses_threat(
+            complete_graph, complete_route, network.threat
         )
-        comparacion["desvio_km"] = round(
-            (distancia_total_m - completo_m) / 1000.0, 3
+        comparison["desvio_km"] = round(
+            (total_distance_m - complete_m) / 1000.0, 3
         )
     except (nx.NetworkXNoPath, nx.NodeNotFound):
         pass
 
     # Tiempos del protocolo.
-    km = distancia_total_m / 1000.0
-    if a_pie:
-        velocidad: Optional[float] = (
-            config.VELOCIDAD_PIE_REDUCIDA_KMH
-            if movilidad_reducida
-            else config.VELOCIDAD_PIE_KMH
+    distance_km = total_distance_m / 1000.0
+    if on_foot:
+        speed_kmh: Optional[float] = (
+            config.REDUCED_WALK_SPEED_KMH
+            if reduced_mobility
+            else config.WALK_SPEED_KMH
         )
-        minutos = km / velocidad * 60.0
-        cumple_30: Optional[bool] = minutos < config.LIMITE_PIE_MIN
-        modo = "pie"
+        minutes = distance_km / speed_kmh * 60.0
+        within_30_min: Optional[bool] = minutes < config.WALK_TIME_LIMIT_MIN
+        mode = "pie"
     else:
-        velocidad = None
-        minutos = path_time_minutes(
-            completo, acceso.pre_path, permitir_autopista=False
-        ) + path_time_minutes(seguro, ruta_segura)
-        cumple_30 = None
-        modo = "vehiculo"
+        speed_kmh = None
+        minutes = path_time_minutes(
+            complete_graph, access.pre_path, allow_highway=False
+        ) + path_time_minutes(safe_graph, safe_route)
+        within_30_min = None
+        mode = "vehiculo"
 
-    en_amenaza = bool(resultado.dentro_amenaza or acceso.inside_threat)
+    inside_threat = bool(geo_result.within_threat or access.inside_threat)
 
     # Mapa.
-    archivo = maps.dibujar_evacuacion(
-        nombre_origen=str(nombre_origen),
+    map_file = maps.draw_evacuation_map(
+        origin_name=str(origin_name),
         lat=lat,
         lon=lon,
-        fuente=resultado.fuente,
-        dentro_amenaza=en_amenaza,
-        destino=destino,
-        cupo_restante=registro.cupo(destino.id),
-        coords_segura=path_coords(seguro, ruta_completa),
-        coords_completo=(
-            path_coords(completo, ruta_completo) if ruta_completo else []
+        source=geo_result.source,
+        within_threat=inside_threat,
+        destination=destination,
+        remaining_capacity=registry.available_capacity(destination.id),
+        safe_coords=path_coords(safe_graph, full_route),
+        complete_coords=(
+            path_coords(complete_graph, complete_route) if complete_route else []
         ),
-        acceso=acceso,
-        coords_salida=(
-            path_coords(completo, acceso.pre_path) if acceso.pre_path else []
+        access=access,
+        exit_coords=(
+            path_coords(complete_graph, access.pre_path) if access.pre_path else []
         ),
     )
 
-    salida_zona: Optional[dict[str, Any]] = None
-    if acceso.inside_threat:
-        salida_zona = {
+    zone_exit: Optional[dict[str, Any]] = None
+    if access.inside_threat:
+        zone_exit = {
             "dentro_amenaza": True,
-            "lat": round(acceso.lat, 6),
-            "lon": round(acceso.lon, 6),
-            "tramo_m": round(acceso.pre_length, 1),
+            "lat": round(access.lat, 6),
+            "lon": round(access.lon, 6),
+            "tramo_m": round(access.pre_length, 1),
             "instruccion": (
                 "Salir de la zona de amenaza Cotopaxi por el tramo inicial "
                 "y continuar por la ruta segura."
@@ -569,39 +584,39 @@ def _plan_evacuacion(
         "tool": "ruta_evacuacion",
         "simulacion": True,
         "origen": {
-            "nombre": nombre_origen,
+            "nombre": origin_name,
             "lat": round(lat, 6),
             "lon": round(lon, 6),
-            "fuente": resultado.fuente,
-            "confianza": round(resultado.confianza, 2),
-            "dentro_amenaza": en_amenaza,
+            "fuente": geo_result.source,
+            "confianza": round(geo_result.confidence, 2),
+            "dentro_amenaza": inside_threat,
         },
-        "modo": modo,
-        "movilidad_reducida": bool(movilidad_reducida),
+        "modo": mode,
+        "movilidad_reducida": bool(reduced_mobility),
         "destino": {
-            "id": destino.id,
-            "nombre": destino.nombre,
-            "lat": round(destino.lat, 6),
-            "lon": round(destino.lon, 6),
-            "direccion": destino.direccion,
-            "cupo_restante": registro.cupo(destino.id),
-            "capacidad": destino.capacidad,
+            "id": destination.id,
+            "nombre": destination.name,
+            "lat": round(destination.lat, 6),
+            "lon": round(destination.lon, 6),
+            "direccion": destination.address,
+            "cupo_restante": registry.available_capacity(destination.id),
+            "capacidad": destination.capacity,
         },
-        "distancia_km": round(km, 2),
-        "tiempo_min": round(minutos, 1),
-        "velocidad_kmh": velocidad,
-        "cumple_limite_30_min": cumple_30,
+        "distancia_km": round(distance_km, 2),
+        "tiempo_min": round(minutes, 1),
+        "velocidad_kmh": speed_kmh,
+        "cumple_limite_30_min": within_30_min,
         "requiere_vehiculo_brigada": bool(
-            movilidad_reducida and km > config.UMBRAL_SILLA_RUEDAS_KM
+            reduced_mobility and distance_km > config.WHEELCHAIR_THRESHOLD_KM
         ),
-        "salida_zona": salida_zona,
-        "comparacion": comparacion,
-        "mapa": maps.ruta_relativa(archivo),
+        "salida_zona": zone_exit,
+        "comparacion": comparison,
+        "mapa": maps.to_relative_path(map_file),
     }
 
 
-@tool
-def ruta_evacuacion(
+@tool("ruta_evacuacion")
+def evacuate_route_tool(
     origen: dict,
     a_pie: Optional[bool] = True,
     movilidad_reducida: bool = False,
@@ -620,394 +635,397 @@ def ruta_evacuacion(
         movilidad_reducida: True si usa silla de ruedas o requiere
             acompañamiento (activa 2 km/h y la regla de 1 km).
     """
-    modo_pie = a_pie if a_pie is None else bool(a_pie)
-    return _json(_plan_evacuacion(origen, modo_pie, bool(movilidad_reducida)))
+    walk_mode = a_pie if a_pie is None else bool(a_pie)
+    return compact_json(plan_evacuation(origen, walk_mode, bool(movilidad_reducida)))
 
 
 # ---------------------------------------------------------------------------
 # Tool 2: ruta_brigada
 # ---------------------------------------------------------------------------
-def _plan_brigada(
-    personas: Any,
-    vehiculo: Optional[str],
+def plan_brigade(
+    people: Any,
+    vehicle: Optional[str],
     *,
-    usar_red: bool = True,
+    use_network: bool = True,
 ) -> dict[str, Any]:
-    lista = _expandir_personas(_como_lista(personas))
-    if not lista:
-        return _error(
+    """Planifica viajes de recogida de brigada con capacidad, prioridad y TSP."""
+    person_rows = expand_people(_as_person_list(people))
+    if not person_rows:
+        return tool_error(
             "ruta_brigada",
             "personas_faltantes",
             "Falta la lista de personas a evacuar. Envía una lista de "
             '{"nombre", "lat"/"lon" o "direccion", "condicion"}.',
         )
 
-    vehiculo_normalizado = _normalizar_vehiculo(vehiculo)
-    if vehiculo_normalizado is None:
-        return _error(
+    normalized_vehicle = _normalize_vehicle(vehicle)
+    if normalized_vehicle is None:
+        return tool_error(
             "ruta_brigada",
             "vehiculo_invalido",
             "Falta un vehículo válido. Una silla de ruedas ocupa 2 lugares.",
-            opciones=list(config.CAPACIDAD_VEHICULOS),
+            opciones=list(config.VEHICLE_CAPACITIES),
         )
 
-    capacidad = config.CAPACIDAD_VEHICULOS[vehiculo_normalizado]
-    geocoder = _crear_geocoder(usar_red=usar_red)
+    capacity = config.VEHICLE_CAPACITIES[normalized_vehicle]
+    geocoder = _create_geocoder(use_network=use_network)
 
-    resueltas: list[Persona] = []
-    errores: list[dict[str, Any]] = []
-    for i, datos in enumerate(lista, start=1):
-        nombre = str(datos.get("nombre") or f"Persona {i}")
-        condicion = str(datos.get("condicion") or "ninguna")
-        telefono = str(datos.get("telefono") or "")
-        direccion = str(
-            datos.get("direccion")
-            or datos.get("direccion_referencia")
-            or datos.get("referencia")
-            or datos.get("texto")
+    resolved_people: list[Person] = []
+    errors: list[dict[str, Any]] = []
+    for i, data in enumerate(person_rows, start=1):
+        name = str(data.get("nombre") or f"Persona {i}")
+        condition = str(data.get("condicion") or "ninguna")
+        phone = str(data.get("telefono") or "")
+        address = str(
+            data.get("direccion")
+            or data.get("direccion_referencia")
+            or data.get("referencia")
+            or data.get("texto")
             or ""
         )
-        tiene_coords = (
-            (datos.get("lat") not in (None, "") or datos.get("latitud") not in (None, ""))
+        has_coords = (
+            (data.get("lat") not in (None, "") or data.get("latitud") not in (None, ""))
             and (
-                datos.get("lon") not in (None, "")
-                or datos.get("longitud") not in (None, "")
-                or datos.get("lng") not in (None, "")
+                data.get("lon") not in (None, "")
+                or data.get("longitud") not in (None, "")
+                or data.get("lng") not in (None, "")
             )
         )
-        if not tiene_coords and not direccion:
-            errores.append(
+        if not has_coords and not address:
+            errors.append(
                 {
-                    "nombre": nombre,
+                    "nombre": name,
                     "error": "datos_incompletos",
                     "mensaje": "Falta dirección/referencia o coordenadas (lat/lon).",
                 }
             )
             continue
-        datos_geo = dict(datos) if tiene_coords else {"direccion": direccion}
-        geo = _resolver_punto(geocoder, datos_geo, usar_red=usar_red)
+        geo_input = dict(data) if has_coords else {"direccion": address}
+        geo = _resolve_point(geocoder, geo_input, use_network=use_network)
         if not geo.ok:
-            errores.append(_detalle_geo(nombre, geo))
+            errors.append(_geocode_error_detail(name, geo))
             continue
         assert geo.lat is not None and geo.lon is not None
-        resueltas.append(
-            Persona(
-                nombre=nombre,
+        resolved_people.append(
+            Person(
+                name=name,
                 lat=geo.lat,
                 lon=geo.lon,
-                condicion=condicion,
-                telefono=telefono,
-                direccion=direccion,
-                fuente_geocodificacion=geo.fuente,
-                grupo=str(datos.get("_grupo") or nombre),
+                condition=condition,
+                phone=phone,
+                address=address,
+                geocoding_source=geo.source,
+                group=str(data.get("_group") or name),
             )
         )
 
-    if errores:
-        return _error(
+    if errors:
+        return tool_error(
             "ruta_brigada",
             "geocodificacion",
             "No se puede planificar la brigada porque faltan ubicaciones. "
             "No se inventaron coordenadas.",
-            detalles=errores,
+            detalles=errors,
         )
 
-    red = get_network()
-    seguro = red.grafo(a_pie=False, seguro=True)
-    completo = red.grafo(a_pie=False, seguro=False)
-    registro = config.SafePointRegistry.instancia()
+    network = get_network()
+    safe_graph = network.get_graph(on_foot=False, safe=True)
+    complete_graph = network.get_graph(on_foot=False, safe=False)
+    registry = config.SafePointRegistry.instance()
     # La base es el depósito, no un destino de cierre.
-    candidatos = [
+    candidates = [
         p
-        for p in registro.candidatos(requerir_cupo=True)
-        if p.id != config.BASE_BRIGADA_ID
+        for p in registry.candidates(require_capacity=True)
+        if p.id != config.BRIGADE_BASE_ID
     ]
-    if not candidatos:
-        return _error(
+    if not candidates:
+        return tool_error(
             "ruta_brigada",
             "sin_cupo",
             "No hay puntos seguros con cupo disponible (distintos de la base) "
             "dentro del grafo de Los Chillos. No se puede cerrar ningún viaje.",
         )
 
-    base = registro.punto(config.BASE_BRIGADA_ID)
-    base_node = red.nodo_punto_seguro(
-        a_pie=False,
+    base = registry.get_point(config.BRIGADE_BASE_ID)
+    base_node = network.safe_point_node(
+        on_foot=False,
         lat=base.lat,
         lon=base.lon,
-        nodos_permitidos=set(seguro.nodes),
+        allowed_nodes=set(safe_graph.nodes),
     )
 
-    alcanzables_base = nodos_alcanzables_desde(seguro, base_node)
-    pueden_llegar: set[int] = set()
-    destinos_nodos: dict[str, int] = {}
-    for punto in candidatos:
-        nodo = red.nodo_punto_seguro(
-            a_pie=False,
-            lat=punto.lat,
-            lon=punto.lon,
-            nodos_permitidos=set(seguro.nodes),
+    reachable_from_base = reachable_nodes_from(safe_graph, base_node)
+    can_reach_safe_point: set[int] = set()
+    dest_nodes: dict[str, int] = {}
+    for point in candidates:
+        node = network.safe_point_node(
+            on_foot=False,
+            lat=point.lat,
+            lon=point.lon,
+            allowed_nodes=set(safe_graph.nodes),
         )
-        destinos_nodos[punto.id] = nodo
-        pueden_llegar |= nodos_que_alcazan(seguro, [nodo])
-    permitidos = alcanzables_base & pueden_llegar
-    permitidos.add(base_node)
-    if len(permitidos) <= 1:
-        return _error(
+        dest_nodes[point.id] = node
+        can_reach_safe_point |= nodes_reaching_targets(safe_graph, [node])
+    allowed_nodes = reachable_from_base & can_reach_safe_point
+    allowed_nodes.add(base_node)
+    if len(allowed_nodes) <= 1:
+        return tool_error(
             "ruta_brigada",
             "sin_ruta",
             "La base no tiene conectividad segura hacia los puntos seguros. "
             "Revisa el grafo o los cupos.",
         )
 
-    accesos: list[tuple[Persona, GraphAccess]] = []
-    for persona in resueltas:
-        acceso = red.resolver_acceso(
-            a_pie=False,
-            lat=persona.lat,
-            lon=persona.lon,
-            nodos_permitidos=permitidos,
+    accesses: list[tuple[Person, GraphAccess]] = []
+    for person in resolved_people:
+        access = network.resolve_access(
+            on_foot=False,
+            lat=person.lat,
+            lon=person.lon,
+            allowed_nodes=allowed_nodes,
         )
-        accesos.append((persona, acceso))
+        accesses.append((person, access))
 
     # Agrupación: silla de ruedas primero y luego cercanía a la amenaza.
-    por_grupo: dict[str, list[tuple[Persona, GraphAccess]]] = {}
-    for par in accesos:
-        por_grupo.setdefault(par[0].grupo or par[0].nombre, []).append(par)
+    by_group: dict[str, list[tuple[Person, GraphAccess]]] = {}
+    for pair in accesses:
+        by_group.setdefault(pair[0].group or pair[0].name, []).append(pair)
 
-    grupos_ordenados = sorted(
-        por_grupo.values(),
+    ordered_groups = sorted(
+        by_group.values(),
         key=lambda g: (
-            0 if any(p.es_silla_ruedas for p, _ in g) else 1,
-            min(red.threat.distancia_m(p.lat, p.lon) for p, _ in g),
-            g[0][0].nombre,
+            0 if any(p.uses_wheelchair for p, _ in g) else 1,
+            min(network.threat.distance_m(p.lat, p.lon) for p, _ in g),
+            g[0][0].name,
         ),
     )
-    for g in grupos_ordenados:
+    for g in ordered_groups:
         g.sort(
-            key=lambda par: (0 if par[0].es_silla_ruedas else 1, par[0].nombre)
+            key=lambda pair: (0 if pair[0].uses_wheelchair else 1, pair[0].name)
         )
 
-    grupos: list[list[tuple[Persona, GraphAccess]]] = []
-    actual: list[tuple[Persona, GraphAccess]] = []
-    usado = 0
-    for g in grupos_ordenados:
-        carga_grupo = sum(p.cupos_equivalentes for p, _ in g)
-        if carga_grupo > capacidad:
-            for par in g:
-                carga = par[0].cupos_equivalentes
-                if actual and usado + carga > capacidad:
-                    grupos.append(actual)
-                    actual = []
-                    usado = 0
-                actual.append(par)
-                usado += carga
+    trips_groups: list[list[tuple[Person, GraphAccess]]] = []
+    current_group: list[tuple[Person, GraphAccess]] = []
+    used_capacity = 0
+    for g in ordered_groups:
+        group_load = sum(p.equivalent_slots for p, _ in g)
+        if group_load > capacity:
+            for pair in g:
+                load = pair[0].equivalent_slots
+                if current_group and used_capacity + load > capacity:
+                    trips_groups.append(current_group)
+                    current_group = []
+                    used_capacity = 0
+                current_group.append(pair)
+                used_capacity += load
             continue
-        if actual and usado + carga_grupo > capacidad:
-            grupos.append(actual)
-            actual = []
-            usado = 0
-        actual.extend(g)
-        usado += carga_grupo
-    if actual:
-        grupos.append(actual)
+        if current_group and used_capacity + group_load > capacity:
+            trips_groups.append(current_group)
+            current_group = []
+            used_capacity = 0
+        current_group.extend(g)
+        used_capacity += group_load
+    if current_group:
+        trips_groups.append(current_group)
 
-    cache = _DistanceCache(seguro)
-    cupos_plan = {p.id: registro.cupo(p.id) for p in candidatos}
-    planes: list[TripPlan] = []
-    coords_mapa: list[tuple[float, float]] = [(base.lat, base.lon)]
-    coords_mapa.extend((persona.lat, persona.lon) for persona, _ in accesos)
+    dist_cache = _DistanceCache(safe_graph)
+    planned_capacities = {p.id: registry.available_capacity(p.id) for p in candidates}
+    plans: list[TripPlan] = []
+    map_coords: list[tuple[float, float]] = [(base.lat, base.lon)]
+    map_coords.extend((person.lat, person.lon) for person, _ in accesses)
 
-    for numero, grupo in enumerate(grupos, start=1):
-        personas_grupo = [p for p, _ in grupo]
-        accesos_grupo = [a for _, a in grupo]
-        n = len(personas_grupo)
+    for trip_number, group in enumerate(trips_groups, start=1):
+        group_people = [p for p, _ in group]
+        group_accesses = [a for _, a in group]
+        num_people = len(group_people)
 
-        candidatos_grupo = [
-            p for p in candidatos if cupos_plan.get(p.id, 0) >= n
+        group_candidates = [
+            p for p in candidates if planned_capacities.get(p.id, 0) >= num_people
         ]
-        if not candidatos_grupo:
-            return _error(
+        if not group_candidates:
+            return tool_error(
                 "ruta_brigada",
                 "sin_cupo",
-                f"No hay un punto seguro con cupo para {n} personas en el "
-                f"viaje {numero}. La tool no inventa destinos.",
-                viaje=numero,
+                f"No hay un punto seguro con cupo para {num_people} personas en el "
+                f"viaje {trip_number}. La tool no inventa destinos.",
+                viaje=trip_number,
             )
 
-        nodos: list[int] = [base_node] + [a.node for a in accesos_grupo]
+        nodes: list[int] = [base_node] + [a.node for a in group_accesses]
         safe_indices: list[tuple[SafePoint, int]] = []
-        for punto in candidatos_grupo:
-            nodos.append(destinos_nodos[punto.id])
-            safe_indices.append((punto, len(nodos) - 1))
+        for point in group_candidates:
+            nodes.append(dest_nodes[point.id])
+            safe_indices.append((point, len(nodes) - 1))
 
-        matrix = [[cache.dist(a, b) for b in nodos] for a in nodos]
-        elegido, comparacion = _tsp_con_destino(
-            matrix, safe_indices, n_personas=n, base_idx=0
+        matrix = [[dist_cache.dist(a, b) for b in nodes] for a in nodes]
+        chosen, comparison = _tsp_with_destination(
+            matrix, safe_indices, num_people=num_people, base_idx=0
         )
-        if elegido is None:
-            return _error(
+        if chosen is None:
+            return tool_error(
                 "ruta_brigada",
                 "sin_ruta",
-                f"No encontré un orden de recogida viable para el viaje {numero}.",
-                viaje=numero,
+                f"No encontré un orden de recogida viable para el viaje {trip_number}.",
+                viaje=trip_number,
             )
-        _, orden_indices, destino_idx = elegido
-        orden_local = [i - 1 for i in orden_indices]
-        destino = next(
-            punto for punto, idx in safe_indices if idx == destino_idx
+        _, order_indices, dest_idx = chosen
+        local_order = [i - 1 for i in order_indices]
+        destination = next(
+            point for point, idx in safe_indices if idx == dest_idx
         )
 
-        paradas: list[TripStop] = []
-        rutas_por_tramo: list[list[int]] = []
-        ruta_nodos: list[int] = []
-        pre_tramos_por_grupo: dict[str, dict[str, Any]] = {}
+        stops: list[TripStop] = []
+        segment_routes: list[list[int]] = []
+        route_nodes: list[int] = []
+        pre_segments_by_group: dict[str, dict[str, Any]] = {}
 
-        nodo_anterior = base_node
-        for orden, idx_local in enumerate(orden_local, start=1):
-            persona = personas_grupo[idx_local]
-            acceso = accesos_grupo[idx_local]
+        prev_node = base_node
+        for stop_order, local_idx in enumerate(local_order, start=1):
+            person = group_people[local_idx]
+            access = group_accesses[local_idx]
             try:
-                tramo = nx.shortest_path(
-                    seguro, nodo_anterior, acceso.node, weight="length"
+                segment = nx.shortest_path(
+                    safe_graph, prev_node, access.node, weight="length"
                 )
             except (nx.NetworkXNoPath, nx.NodeNotFound):
-                return _error(
+                return tool_error(
                     "ruta_brigada",
                     "sin_ruta",
-                    f"No hay ruta segura entre dos paradas del viaje {numero}.",
-                    viaje=numero,
+                    f"No hay ruta segura entre dos paradas del viaje {trip_number}.",
+                    viaje=trip_number,
                 )
-            rutas_por_tramo.append(tramo)
-            ruta_nodos.extend(tramo if not ruta_nodos else tramo[1:])
-            nodo_anterior = acceso.node
-            paradas.append(TripStop(persona=persona, access=acceso, orden=orden))
+            segment_routes.append(segment)
+            route_nodes.extend(segment if not route_nodes else segment[1:])
+            prev_node = access.node
+            stops.append(TripStop(person=person, access=access, order=stop_order))
 
-            if acceso.pre_path:
-                velocidad = (
-                    config.VELOCIDAD_PIE_REDUCIDA_KMH
-                    if persona.es_silla_ruedas
-                    else config.VELOCIDAD_PIE_KMH
+            if access.pre_path:
+                walk_speed = (
+                    config.REDUCED_WALK_SPEED_KMH
+                    if person.uses_wheelchair
+                    else config.WALK_SPEED_KMH
                 )
-                minutos_salida = (acceso.pre_length / 1000.0) / velocidad * 60.0
-                clave_grupo = persona.grupo or persona.nombre
-                previo = pre_tramos_por_grupo.get(clave_grupo)
-                if previo is None or minutos_salida > previo["minutos"]:
-                    pre_tramos_por_grupo[clave_grupo] = {
-                        "persona": persona.nombre,
-                        "metros": acceso.pre_length,
-                        "minutos": minutos_salida,
+                exit_minutes = (access.pre_length / 1000.0) / walk_speed * 60.0
+                group_key = person.group or person.name
+                prev_entry = pre_segments_by_group.get(group_key)
+                if prev_entry is None or exit_minutes > prev_entry["minutes"]:
+                    pre_segments_by_group[group_key] = {
+                        "person": person.name,
+                        "meters": access.pre_length,
+                        "minutes": exit_minutes,
                     }
 
-        pre_tramos = list(pre_tramos_por_grupo.values())
+        pre_segments = list(pre_segments_by_group.values())
 
-        destino_node = nodos[destino_idx]
+        dest_node = nodes[dest_idx]
         try:
-            tramo_destino = nx.shortest_path(
-                seguro, nodo_anterior, destino_node, weight="length"
+            dest_segment = nx.shortest_path(
+                safe_graph, prev_node, dest_node, weight="length"
             )
-            tramo_retorno = nx.shortest_path(
-                seguro, destino_node, base_node, weight="length"
+            return_segment = nx.shortest_path(
+                safe_graph, dest_node, base_node, weight="length"
             )
         except (nx.NetworkXNoPath, nx.NodeNotFound):
-            return _error(
+            return tool_error(
                 "ruta_brigada",
                 "sin_ruta",
-                f"No hay ruta segura hacia el punto {destino.id} en el viaje "
-                f"{numero}.",
-                viaje=numero,
+                f"No hay ruta segura hacia el punto {destination.id} en el viaje "
+                f"{trip_number}.",
+                viaje=trip_number,
             )
 
-        rutas_por_tramo.append(tramo_destino)
-        ruta_nodos.extend(tramo_destino if not ruta_nodos else tramo_destino[1:])
-        rutas_por_tramo.append(tramo_retorno)
-        ruta_nodos.extend(tramo_retorno[1:])
+        segment_routes.append(dest_segment)
+        route_nodes.extend(dest_segment if not route_nodes else dest_segment[1:])
+        segment_routes.append(return_segment)
+        route_nodes.extend(return_segment[1:])
 
-        distancia_viaje_m = sum(path_length(seguro, t) for t in rutas_por_tramo) + sum(
-            t["metros"] for t in pre_tramos
+        trip_distance_m = sum(path_length(safe_graph, seg) for seg in segment_routes) + sum(
+            seg["meters"] for seg in pre_segments
         )
-        retorno_m = path_length(seguro, tramo_retorno)
-        conduccion_min = sum(
-            path_time_minutes(seguro, t) for t in rutas_por_tramo
+        return_m = path_length(safe_graph, return_segment)
+        driving_min = sum(
+            path_time_minutes(safe_graph, seg) for seg in segment_routes
         )
-        abordaje_min = sum(
-            10.0 if p.es_silla_ruedas else 5.0 for p in personas_grupo
+        boarding_min = sum(
+            10.0 if p.uses_wheelchair else 5.0 for p in group_people
         )
-        salida_min = sum(t["minutos"] for t in pre_tramos)
-        total_min = conduccion_min + abordaje_min + salida_min
+        exit_min = sum(seg["minutes"] for seg in pre_segments)
+        total_min = driving_min + boarding_min + exit_min
 
-        cupos_plan[destino.id] = max(0, cupos_plan.get(destino.id, 0) - n)
-        planes.append(
+        planned_capacities[destination.id] = max(
+            0, planned_capacities.get(destination.id, 0) - num_people
+        )
+        plans.append(
             TripPlan(
-                numero=numero,
-                personas=personas_grupo,
-                paradas=paradas,
-                destino=destino,
-                distancia_km=distancia_viaje_m / 1000.0,
-                tiempo_conduccion_min=conduccion_min,
-                tiempo_abordaje_min=abordaje_min,
-                tiempo_total_min=total_min,
-                retorno_base_km=retorno_m / 1000.0,
-                cupo_restante_destino=cupos_plan[destino.id],
-                ruta_nodos=ruta_nodos,
-                rutas_por_tramo=rutas_por_tramo,
-                comparacion_tsp=comparacion,
-                pre_tramos=pre_tramos,
+                number=trip_number,
+                people=group_people,
+                stops=stops,
+                destination=destination,
+                distance_km=trip_distance_m / 1000.0,
+                driving_time_min=driving_min,
+                boarding_time_min=boarding_min,
+                total_time_min=total_min,
+                return_to_base_km=return_m / 1000.0,
+                remaining_destination_capacity=planned_capacities[destination.id],
+                route_nodes=route_nodes,
+                segment_routes=segment_routes,
+                tsp_comparison=comparison,
+                pre_segments=pre_segments,
             )
         )
-        coords_mapa.extend(path_coords(seguro, ruta_nodos))
-        coords_mapa.extend((p.lat, p.lon) for p in personas_grupo)
+        map_coords.extend(path_coords(safe_graph, route_nodes))
+        map_coords.extend((p.lat, p.lon) for p in group_people)
 
     # Mapa de todos los viajes.
-    archivo = maps.dibujar_brigada(
-        vehiculo=vehiculo_normalizado,
+    map_file = maps.draw_brigade_map(
+        vehicle=normalized_vehicle,
         base=base,
-        planes=planes,
-        seguro=seguro,
-        completo=completo,
-        coords_mapa=coords_mapa,
+        plans=plans,
+        safe_graph=safe_graph,
+        complete_graph=complete_graph,
+        map_coords=map_coords,
     )
 
-    total_personas = len(resueltas)
-    total_sillas = sum(1 for p in resueltas if p.es_silla_ruedas)
-    total_equivalentes = sum(p.cupos_equivalentes for p in resueltas)
-    total_km = sum(v.distancia_km for v in planes)
-    total_min = sum(v.tiempo_total_min for v in planes)
+    total_people = len(resolved_people)
+    total_wheelchairs = sum(1 for p in resolved_people if p.uses_wheelchair)
+    total_equivalents = sum(p.equivalent_slots for p in resolved_people)
+    total_km = sum(p.distance_km for p in plans)
+    total_min = sum(p.total_time_min for p in plans)
 
-    viajes: list[dict[str, Any]] = []
-    for plan in planes:
-        viajes.append(
+    trips_payload: list[dict[str, Any]] = []
+    for plan in plans:
+        trips_payload.append(
             {
-                "numero": plan.numero,
-                "ocupacion": plan.ocupacion_equivalente,
+                "numero": plan.number,
+                "ocupacion": plan.equivalent_occupancy,
                 "paradas": [
                     {
-                        "orden": parada.orden,
-                        "nombre": parada.persona.nombre,
-                        "condicion": parada.persona.condicion,
-                        "dentro_amenaza": bool(parada.access.inside_threat),
+                        "orden": stop.order,
+                        "nombre": stop.person.name,
+                        "condicion": stop.person.condition,
+                        "dentro_amenaza": bool(stop.access.inside_threat),
                     }
-                    for parada in plan.paradas
+                    for stop in plan.stops
                 ],
                 "cierre": {
-                    "id": plan.destino.id,
-                    "nombre": plan.destino.nombre,
-                    "lat": round(plan.destino.lat, 6),
-                    "lon": round(plan.destino.lon, 6),
-                    "cupo_restante": plan.cupo_restante_destino,
+                    "id": plan.destination.id,
+                    "nombre": plan.destination.name,
+                    "lat": round(plan.destination.lat, 6),
+                    "lon": round(plan.destination.lon, 6),
+                    "cupo_restante": plan.remaining_destination_capacity,
                 },
-                "distancia_km": round(plan.distancia_km, 2),
-                "retorno_base_km": round(plan.retorno_base_km, 2),
-                "conduccion_min": round(plan.tiempo_conduccion_min, 1),
-                "abordaje_min": round(plan.tiempo_abordaje_min, 1),
+                "distancia_km": round(plan.distance_km, 2),
+                "retorno_base_km": round(plan.return_to_base_km, 2),
+                "conduccion_min": round(plan.driving_time_min, 1),
+                "abordaje_min": round(plan.boarding_time_min, 1),
                 "salida_zona_min": round(
-                    sum(t["minutos"] for t in plan.pre_tramos), 1
+                    sum(seg["minutes"] for seg in plan.pre_segments), 1
                 ),
                 "salida_zona_m": round(
-                    sum(t["metros"] for t in plan.pre_tramos), 1
+                    sum(seg["meters"] for seg in plan.pre_segments), 1
                 ),
-                "tiempo_total_min": round(plan.tiempo_total_min, 1),
-                "tsp": plan.comparacion_tsp,
+                "tiempo_total_min": round(plan.total_time_min, 1),
+                "tsp": plan.tsp_comparison,
             }
         )
 
@@ -1015,29 +1033,29 @@ def _plan_brigada(
         "ok": True,
         "tool": "ruta_brigada",
         "simulacion": True,
-        "vehiculo": vehiculo_normalizado,
-        "capacidad": capacidad,
+        "vehiculo": normalized_vehicle,
+        "capacidad": capacity,
         "base": {
             "id": base.id,
-            "nombre": base.nombre,
+            "nombre": base.name,
             "lat": round(base.lat, 6),
             "lon": round(base.lon, 6),
         },
-        "personas": total_personas,
-        "sillas_ruedas": total_sillas,
-        "carga_equivalente": total_equivalentes,
-        "viajes": viajes,
+        "personas": total_people,
+        "sillas_ruedas": total_wheelchairs,
+        "carga_equivalente": total_equivalents,
+        "viajes": trips_payload,
         "total": {
-            "viajes": len(planes),
+            "viajes": len(plans),
             "distancia_km": round(total_km, 2),
             "tiempo_min": round(total_min, 1),
         },
-        "mapa": maps.ruta_relativa(archivo),
+        "mapa": maps.to_relative_path(map_file),
     }
 
 
-@tool
-def ruta_brigada(personas: list[dict], vehiculo: str) -> str:
+@tool("ruta_brigada")
+def brigade_route_tool(personas: list[dict], vehiculo: str) -> str:
     """Planifica la recogida de personas con capacidad y varios viajes.
 
     Devuelve JSON compacto. Campos clave: ``viajes`` (cada uno con ``paradas``,
@@ -1050,4 +1068,4 @@ def ruta_brigada(personas: list[dict], vehiculo: str) -> str:
         vehiculo: ``"camioneta doble cabina"`` (4 equivalentes) o
             ``"furgoneta adaptada"`` (6 equivalentes).
     """
-    return _json(_plan_brigada(personas, vehiculo))
+    return compact_json(plan_brigade(personas, vehiculo))

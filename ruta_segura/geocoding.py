@@ -31,10 +31,9 @@ from . import core as config
 from .core import (
     GeocodeResult,
     ThreatZones,
-    distancia_m,
     get_threat_zones,
-    normalizar,
-    sin_acentos,
+    haversine_distance_m,
+    normalize_text,
 )
 
 # ---------------------------------------------------------------------------
@@ -62,7 +61,7 @@ _STOPWORDS = {
 }
 
 # Muletillas y descripciones coloquiales que hacen fallar a Nominatim.
-_MULETILLAS = [
+_COLLOQUIAL_FILLERS = [
     r"\bjunto\s+a\s+la\b",
     r"\bjunto\s+al\b",
     r"\bjunto\s+a\b",
@@ -90,7 +89,7 @@ _MULETILLAS = [
 ]
 
 # Sectores del valle y su municipio de referencia para fallback.
-_SECTORES = {
+_SECTORS = {
     "conocoto": ("Conocoto", "Conocoto"),
     "sangolqui": ("Sangolquí", "Sangolquí"),
     "san rafael": ("San Rafael", "Sangolquí"),
@@ -104,32 +103,34 @@ _SECTORES = {
 }
 
 
-def limpiar_muletillas(texto: str) -> str:
+def clean_colloquial_fillers(text: str) -> str:
     """Quita descripciones coloquiales antes de consultar Nominatim."""
-    limpio = normalizar(texto)
-    for patron in _MULETILLAS:
-        limpio = re.sub(patron, " ", limpio)
-    limpio = re.sub(r"\s+", " ", limpio).strip(" ,;")
+    cleaned = normalize_text(text)
+    for pattern in _COLLOQUIAL_FILLERS:
+        cleaned = re.sub(pattern, " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,;")
     # Algunas frases quedan con comas sueltas; se normalizan.
-    limpio = re.sub(r"\s*,\s*", ", ", limpio)
-    return limpio.strip(" ,;")
+    cleaned = re.sub(r"\s*,\s*", ", ", cleaned)
+    return cleaned.strip(" ,;")
 
 
-def clave(texto: str) -> str:
+def comparison_key(text: str) -> str:
     """Clave de comparación sin stopwords, preservando el orden."""
-    tokens = [t for t in normalizar(texto).split() if t and t not in _STOPWORDS]
+    tokens = [t for t in normalize_text(text).split() if t and t not in _STOPWORDS]
     return " ".join(tokens)
 
 
-def clave_ordenada(texto: str) -> tuple[str, ...]:
-    return tuple(sorted(clave(texto).split()))
+def sorted_comparison_key(text: str) -> tuple[str, ...]:
+    """Clave de comparación con tokens ordenados alfabéticamente."""
+    return tuple(sorted(comparison_key(text).split()))
 
 
-def _detectar_sector(texto: str) -> Optional[tuple[str, str]]:
-    texto_norm = normalizar(texto)
-    for alias, datos in _SECTORES.items():
-        if re.search(rf"\b{re.escape(alias)}\b", texto_norm):
-            return datos
+def _detect_sector(text: str) -> Optional[tuple[str, str]]:
+    """Detecta el sector conocido mencionado en ``text``."""
+    normalized = normalize_text(text)
+    for alias, data in _SECTORS.items():
+        if re.search(rf"\b{re.escape(alias)}\b", normalized):
+            return data
     return None
 
 
@@ -137,53 +138,58 @@ def _detectar_sector(texto: str) -> Optional[tuple[str, str]]:
 # Catálogo local y caché
 # ---------------------------------------------------------------------------
 @dataclass
-class LugarLocal:
+class LocalPlace:
+    """Entrada del catálogo local o caché de geocodificación."""
+
     id: str
-    nombre: str
+    name: str
     aliases: list[str]
     lat: float
     lon: float
     sector: str = ""
-    tipo: str = "referencia"
-    fuente: str = "catalogo_local"
-    notas: str = ""
-    aproximado: bool = False
+    place_type: str = "referencia"
+    source: str = "catalogo_local"
+    notes: str = ""
+    approximate: bool = False
 
-    def textos(self) -> list[str]:
-        return [self.nombre, *self.aliases]
+    def texts(self) -> list[str]:
+        """Devuelve el nombre principal seguido de todos sus alias."""
+        return [self.name, *self.aliases]
 
 
-class CatalogoLugares:
+class PlaceCatalog:
     """Catálogo JSON de referencias conocidas + consultas ya resueltas."""
 
     def __init__(
         self,
-        ruta: Path | str = config.CATALOGO_LUGARES,
-        cache_path: Path | str = config.CACHE_GEOCODIFICACION,
+        catalog_path: Path | str = config.PLACE_CATALOG_PATH,
+        cache_path: Path | str = config.GEOCODING_CACHE_PATH,
     ) -> None:
-        self.ruta = Path(ruta)
+        """Carga el catálogo local y la caché de consultas previas."""
+        self.catalog_path = Path(catalog_path)
         self.cache_path = Path(cache_path)
         self._lock = threading.RLock()
-        self.lugares: list[LugarLocal] = []
-        self._cargar()
+        self.places: list[LocalPlace] = []
+        self._load()
 
-    def _cargar(self) -> None:
-        lugares: list[LugarLocal] = []
-        if self.ruta.exists():
-            data = json.loads(self.ruta.read_text(encoding="utf-8"))
+    def _load(self) -> None:
+        """Lee el catálogo JSON y la caché de geocodificación desde disco."""
+        places: list[LocalPlace] = []
+        if self.catalog_path.exists():
+            data = json.loads(self.catalog_path.read_text(encoding="utf-8"))
             for item in data.get("lugares", []):
-                lugares.append(
-                    LugarLocal(
+                places.append(
+                    LocalPlace(
                         id=str(item.get("id", "")),
-                        nombre=str(item.get("nombre", "")),
+                        name=str(item.get("nombre", "")),
                         aliases=[str(a) for a in item.get("aliases", [])],
                         lat=float(item["lat"]),
                         lon=float(item["lon"]),
                         sector=str(item.get("sector", "")),
-                        tipo=str(item.get("tipo", "referencia")),
-                        fuente=str(item.get("fuente", "catalogo_local")),
-                        notas=str(item.get("notas", "")),
-                        aproximado=bool(item.get("aproximado", False)),
+                        place_type=str(item.get("tipo", "referencia")),
+                        source=str(item.get("fuente", "catalogo_local")),
+                        notes=str(item.get("notas", "")),
+                        approximate=bool(item.get("aproximado", False)),
                     )
                 )
 
@@ -191,88 +197,91 @@ class CatalogoLugares:
         if self.cache_path.exists():
             try:
                 cache = json.loads(self.cache_path.read_text(encoding="utf-8"))
-                for consulta, item in cache.get("consultas", {}).items():
-                    lugares.append(
-                        LugarLocal(
-                            id=f"CACHE-{consulta[:32]}",
-                            nombre=str(item.get("nombre") or consulta),
-                            aliases=[consulta, str(item.get("consulta_original", ""))],
+                for query, item in cache.get("consultas", {}).items():
+                    places.append(
+                        LocalPlace(
+                            id=f"CACHE-{query[:32]}",
+                            name=str(item.get("nombre") or query),
+                            aliases=[query, str(item.get("consulta_original", ""))],
                             lat=float(item["lat"]),
                             lon=float(item["lon"]),
                             sector=str(item.get("sector", "")),
-                            tipo="consulta_previa",
-                            fuente="cache_geocodificacion",
-                            notas=str(item.get("display_name", "")),
+                            place_type="consulta_previa",
+                            source="cache_geocodificacion",
+                            notes=str(item.get("display_name", "")),
                         )
                     )
             except (ValueError, OSError, KeyError):
                 pass
 
-        self.lugares = lugares
+        self.places = places
 
     # ------------------------------------------------------------------
-    def _score_texto(self, consulta: str, candidato: str) -> float:
-        c_key = clave(consulta)
-        t_key = clave(candidato)
-        if not c_key or not t_key:
+    def _text_score(self, query: str, candidate: str) -> float:
+        """Calcula la similitud léxica entre consulta y candidato."""
+        q_key = comparison_key(query)
+        c_key = comparison_key(candidate)
+        if not q_key or not c_key:
             return 0.0
-        if c_key == t_key:
+        if q_key == c_key:
             return 1.0
-        if clave_ordenada(consulta) == clave_ordenada(candidato):
+        if sorted_comparison_key(query) == sorted_comparison_key(candidate):
             return 0.99
 
         # Contención: "mercado conocoto" dentro de "mercado municipal conocoto".
         # Evitar que un alias genérico de sector ("conocoto") absorba direcciones
         # desconocidas más largas ("calle garcia moreno 450 conocoto").
+        tokens_q = set(q_key.split())
         tokens_c = set(c_key.split())
-        tokens_t = set(t_key.split())
-        ratio = min(len(c_key), len(t_key)) / max(len(c_key), len(t_key))
-        if c_key in t_key and (len(tokens_c) >= 2 or ratio >= 0.70):
-            contencion = 0.90 + 0.10 * ratio
-        elif t_key in c_key and ratio >= 0.70:
-            contencion = 0.90 + 0.10 * ratio
+        ratio = min(len(q_key), len(c_key)) / max(len(q_key), len(c_key))
+        if q_key in c_key and (len(tokens_q) >= 2 or ratio >= 0.70):
+            containment = 0.90 + 0.10 * ratio
+        elif c_key in q_key and ratio >= 0.70:
+            containment = 0.90 + 0.10 * ratio
         else:
-            contencion = 0.0
+            containment = 0.0
 
-        secuencia = SequenceMatcher(None, c_key, t_key).ratio()
+        sequence = SequenceMatcher(None, q_key, c_key).ratio()
         jaccard = (
-            len(tokens_c & tokens_t) / len(tokens_c | tokens_t)
-            if tokens_c | tokens_t
+            len(tokens_q & tokens_c) / len(tokens_q | tokens_c)
+            if tokens_q | tokens_c
             else 0.0
         )
         fuzzy = (
-            secuencia
-            if (jaccard >= 0.45 or secuencia >= 0.85)
-            else (0.5 * secuencia + 0.5 * jaccard)
+            sequence
+            if (jaccard >= 0.45 or sequence >= 0.85)
+            else (0.5 * sequence + 0.5 * jaccard)
         )
-        return max(contencion, fuzzy, jaccard * 0.92)
+        return max(containment, fuzzy, jaccard * 0.92)
 
-    def buscar(self, texto: str, limite: int = 5) -> list[dict[str, Any]]:
-        candidatos: list[dict[str, Any]] = []
-        for lugar in self.lugares:
-            score = max(self._score_texto(texto, t) for t in lugar.textos())
+    def search(self, text: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Busca los lugares más parecidos en el catálogo local y caché."""
+        candidates: list[dict[str, Any]] = []
+        for place in self.places:
+            score = max(self._text_score(text, t) for t in place.texts())
             if score < 0.60:
                 continue
-            candidatos.append(
+            candidates.append(
                 {
-                    "id": lugar.id,
-                    "nombre": lugar.nombre,
-                    "lat": lugar.lat,
-                    "lon": lugar.lon,
-                    "sector": lugar.sector,
-                    "tipo": lugar.tipo,
-                    "fuente": lugar.fuente,
+                    "id": place.id,
+                    "nombre": place.name,
+                    "lat": place.lat,
+                    "lon": place.lon,
+                    "sector": place.sector,
+                    "tipo": place.place_type,
+                    "fuente": place.source,
                     "proveedor": "catalogo_local",
-                    "notas": lugar.notas,
-                    "aproximado": lugar.aproximado,
+                    "notas": place.notes,
+                    "aproximado": place.approximate,
                     "confianza": round(score, 3),
-                    "display_name": lugar.nombre,
+                    "display_name": place.name,
                 }
             )
-        candidatos.sort(key=lambda c: c["confianza"], reverse=True)
-        return candidatos[:limite]
+        candidates.sort(key=lambda c: c["confianza"], reverse=True)
+        return candidates[:limit]
 
-    def guardar_cache(self, consulta: str, candidato: dict[str, Any]) -> None:
+    def save_cache(self, query: str, candidate: dict[str, Any]) -> None:
+        """Guarda una consulta resuelta en la caché JSON local."""
         with self._lock:
             data: dict[str, Any] = {"consultas": {}}
             if self.cache_path.exists():
@@ -280,29 +289,29 @@ class CatalogoLugares:
                     data = json.loads(self.cache_path.read_text(encoding="utf-8"))
                 except (ValueError, OSError):
                     data = {"consultas": {}}
-            data.setdefault("consultas", {})[clave(consulta)] = {
-                "consulta_original": consulta,
-                "nombre": candidato.get("nombre"),
-                "lat": candidato["lat"],
-                "lon": candidato["lon"],
-                "sector": candidato.get("sector", ""),
-                "display_name": candidato.get("display_name", ""),
-                "fuente": candidato.get("fuente", "nominatim"),
+            data.setdefault("consultas", {})[comparison_key(query)] = {
+                "consulta_original": query,
+                "nombre": candidate.get("nombre"),
+                "lat": candidate["lat"],
+                "lon": candidate["lon"],
+                "sector": candidate.get("sector", ""),
+                "display_name": candidate.get("display_name", ""),
+                "fuente": candidate.get("fuente", "nominatim"),
             }
             self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            contenido = json.dumps(data, ensure_ascii=False, indent=2)
+            content = json.dumps(data, ensure_ascii=False, indent=2)
             fd, tmp_name = tempfile.mkstemp(
                 prefix=".cache_geo_", suffix=".tmp", dir=self.cache_path.parent
             )
             tmp_path = Path(tmp_name)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    fh.write(contenido)
+                    fh.write(content)
                 os.replace(tmp_path, self.cache_path)
             except Exception:
                 tmp_path.unlink(missing_ok=True)
                 raise
-            self._cargar()
+            self._load()
 
 
 # ---------------------------------------------------------------------------
@@ -316,71 +325,74 @@ class ChromaPlaceIndex:
     """
 
     def __init__(self, collection: Any, n_results: int = 5, min_similarity: float = 0.45):
+        """Inicializa el adaptador sobre una colección Chroma."""
         self.collection = collection
         self.n_results = n_results
         self.min_similarity = min_similarity
 
     @staticmethod
-    def _meta(meta: dict[str, Any], *claves: str) -> Optional[float]:
-        for k in claves:
-            if k in meta and meta[k] is not None:
+    def _meta_float(meta: dict[str, Any], *keys: str) -> Optional[float]:
+        """Extrae el primer valor numérico disponible entre varias claves."""
+        for key in keys:
+            if key in meta and meta[key] is not None:
                 try:
-                    return float(meta[k])
+                    return float(meta[key])
                 except (TypeError, ValueError):
                     continue
         return None
 
-    def buscar(self, texto: str) -> list[dict[str, Any]]:
+    def search(self, text: str) -> list[dict[str, Any]]:
+        """Consulta la colección Chroma y devuelve candidatos normalizados."""
         if self.collection is None:
             return []
         metadatas: list[dict[str, Any]] = []
         distances: list[float] = []
-        documentos: list[str] = []
+        documents: list[str] = []
 
         try:
             if hasattr(self.collection, "similarity_search_with_score"):
-                resultados = self.collection.similarity_search_with_score(
-                    texto, k=self.n_results
+                results = self.collection.similarity_search_with_score(
+                    text, k=self.n_results
                 )
-                for doc, dist in resultados:
+                for doc, dist in results:
                     metadatas.append(dict(getattr(doc, "metadata", None) or {}))
-                    documentos.append(str(getattr(doc, "page_content", "") or ""))
+                    documents.append(str(getattr(doc, "page_content", "") or ""))
                     distances.append(float(dist))
             else:
                 res = self.collection.query(
-                    query_texts=[texto],
+                    query_texts=[text],
                     n_results=self.n_results,
                     include=["metadatas", "documents", "distances"],
                 )
                 metadatas = (res.get("metadatas") or [[]])[0]
                 distances = (res.get("distances") or [[]])[0]
-                documentos = (res.get("documents") or [[]])[0]
+                documents = (res.get("documents") or [[]])[0]
         except Exception as exc:
             logging.getLogger(__name__).warning(
-                "ChromaPlaceIndex.buscar falló para %r: %s", texto, exc
+                "ChromaPlaceIndex.search falló para %r: %s", text, exc
             )
             return []
 
-        candidatos: list[dict[str, Any]] = []
+        candidates: list[dict[str, Any]] = []
         for i, meta in enumerate(metadatas):
             meta = meta or {}
-            lat = self._meta(meta, "lat", "LATITUD", "latitud")
-            lon = self._meta(meta, "lon", "LONGITUD", "longitud", "lng")
+            lat = self._meta_float(meta, "lat", "LATITUD", "latitud")
+            lon = self._meta_float(meta, "lon", "LONGITUD", "longitud", "lng")
             if lat is None or lon is None:
                 continue
-            distancia = float(distances[i]) if i < len(distances) else 1.0
-            similitud = max(0.0, 1.0 - distancia)
-            if similitud < self.min_similarity:
+            distance = float(distances[i]) if i < len(distances) else 1.0
+            similarity = max(0.0, 1.0 - distance)
+            if similarity < self.min_similarity:
                 continue
-            nombre = (
+            name = (
                 meta.get("nombre")
                 or meta.get("Nombre")
-                or (documentos[i] if i < len(documentos) else texto)
+                or (documents[i] if i < len(documents) else text)
             )
-            candidatos.append(
+            candidates.append(
                 {
                     "id": str(meta.get("id", meta.get("ID", f"CHROMA-{i}"))),
-                    "nombre": str(nombre),
+                    "nombre": str(name),
                     "lat": lat,
                     "lon": lon,
                     "sector": str(meta.get("sector", "")),
@@ -389,12 +401,12 @@ class ChromaPlaceIndex:
                     "proveedor": "chroma_lugares",
                     "notas": "",
                     "aproximado": False,
-                    "confianza": round(similitud, 3),
-                    "display_name": str(nombre),
+                    "confianza": round(similarity, 3),
+                    "display_name": str(name),
                 }
             )
-        candidatos.sort(key=lambda c: c["confianza"], reverse=True)
-        return candidatos
+        candidates.sort(key=lambda c: c["confianza"], reverse=True)
+        return candidates
 
 
 # ---------------------------------------------------------------------------
@@ -404,37 +416,40 @@ class NominatimClient:
     """Cliente con User-Agent propio y límite de 1.1 s entre peticiones."""
 
     _rate_lock = threading.Lock()
-    _ultima_peticion = 0.0
+    _last_request_ts = 0.0
 
     def __init__(
         self,
         url: str = config.NOMINATIM_URL,
         user_agent: str = config.NOMINATIM_USER_AGENT,
-        intervalo_s: float = config.NOMINATIM_MIN_INTERVALO_S,
+        interval_s: float = config.NOMINATIM_MIN_INTERVAL_S,
         timeout_s: int = config.NOMINATIM_TIMEOUT_S,
     ) -> None:
+        """Configura el cliente HTTP de Nominatim acotado al valle."""
         self.url = url
         self.user_agent = user_agent
-        self.intervalo_s = intervalo_s
+        self.interval_s = interval_s
         self.timeout_s = timeout_s
-        self.ultimo_error = ""
+        self.last_error = ""
 
     @classmethod
-    def _esperar_turno(cls, intervalo_s: float) -> None:
+    def _wait_turn(cls, interval_s: float) -> None:
+        """Respeta el intervalo mínimo entre consultas a Nominatim."""
         with cls._rate_lock:
-            ahora = time.monotonic()
-            espera = intervalo_s - (ahora - cls._ultima_peticion)
-            if espera > 0:
-                time.sleep(espera)
-            cls._ultima_peticion = time.monotonic()
+            now = time.monotonic()
+            wait_s = interval_s - (now - cls._last_request_ts)
+            if wait_s > 0:
+                time.sleep(wait_s)
+            cls._last_request_ts = time.monotonic()
 
-    def buscar(self, texto: str, limite: int = 5) -> list[dict[str, Any]]:
-        self._esperar_turno(self.intervalo_s)
+    def search(self, text: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Consulta Nominatim acotado al ``viewbox`` de Los Chillos."""
+        self._wait_turn(self.interval_s)
         params = {
-            "q": texto,
+            "q": text,
             "format": "jsonv2",
             "addressdetails": 1,
-            "limit": limite,
+            "limit": limit,
             "countrycodes": "ec",
             "viewbox": config.VIEWBOX,
             "bounded": 1,
@@ -451,10 +466,10 @@ class NominatimClient:
             data = resp.json()
             if not isinstance(data, list):
                 return []
-            self.ultimo_error = ""
+            self.last_error = ""
             return data
         except (requests.RequestException, ValueError) as exc:
-            self.ultimo_error = f"{type(exc).__name__}: {exc}"
+            self.last_error = f"{type(exc).__name__}: {exc}"
             return []
 
 
@@ -464,79 +479,82 @@ class NominatimClient:
 class Geocoder:
     """Resuelve un texto libre a coordenadas dentro del Valle de los Chillos."""
 
-    _directas_re = re.compile(
+    _direct_coords_re = re.compile(
         r"^\s*(-?\d+(?:[.,]\d+)?)\s*[,;]\s*(-?\d+(?:[.,]\d+)?)\s*$"
     )
 
     def __init__(
         self,
-        catalogo: Optional[CatalogoLugares] = None,
+        catalog: Optional[PlaceCatalog] = None,
         nominatim: Optional[NominatimClient] = None,
         place_index: Optional[ChromaPlaceIndex] = None,
-        usar_red: bool = True,
-        threat: Optional[ThreatZones] = None,
+        use_network: bool = True,
+        threat_zones: Optional[ThreatZones] = None,
     ) -> None:
-        self.catalogo = catalogo or CatalogoLugares()
+        """Inicializa la cascada de geocodificación."""
+        self.catalog = catalog or PlaceCatalog()
         self.nominatim = nominatim or NominatimClient()
         self.place_index = place_index
-        self.usar_red = usar_red
-        self.threat = threat or get_threat_zones()
+        self.use_network = use_network
+        self.threat = threat_zones or get_threat_zones()
 
     # ------------------------------------------------------------------
-    def _resultado(
+    def _build_result(
         self,
-        candidato: dict[str, Any],
-        fuente: Optional[str] = None,
-        mensaje: Optional[str] = None,
+        candidate: dict[str, Any],
+        source: Optional[str] = None,
+        message: Optional[str] = None,
     ) -> GeocodeResult:
-        lat, lon = float(candidato["lat"]), float(candidato["lon"])
-        dentro = config.dentro_bbox(lat, lon)
-        en_amenaza = self.threat.contiene(lat, lon) if dentro else None
+        """Construye un ``GeocodeResult`` validando bbox y zona de amenaza."""
+        lat, lon = float(candidate["lat"]), float(candidate["lon"])
+        inside_bbox = config.is_within_bbox(lat, lon)
+        inside_threat = self.threat.contains(lat, lon) if inside_bbox else None
         return GeocodeResult(
-            ok=dentro,
+            ok=inside_bbox,
             lat=lat,
             lon=lon,
-            nombre=candidato.get("nombre"),
-            fuente=fuente
-            or str(candidato.get("proveedor") or candidato.get("fuente", "")),
-            confianza=float(candidato.get("confianza", 0.0)),
-            display_name=candidato.get("display_name"),
-            sector=candidato.get("sector") or None,
-            mensaje=mensaje
+            name=candidate.get("nombre"),
+            source=source
+            or str(candidate.get("proveedor") or candidate.get("fuente", "")),
+            confidence=float(candidate.get("confianza", 0.0)),
+            display_name=candidate.get("display_name"),
+            sector=candidate.get("sector") or None,
+            message=message
             or (
-                f"Ubicación resuelta: {candidato.get('nombre')} "
+                f"Ubicación resuelta: {candidate.get('nombre')} "
                 f"({lat:.6f}, {lon:.6f})."
             ),
-            dentro_bbox=dentro,
-            dentro_amenaza=en_amenaza,
+            within_bbox=inside_bbox,
+            within_threat=inside_threat,
         )
 
-    def _fuera_bbox(self, lat: float, lon: float) -> GeocodeResult:
+    def _out_of_bbox(self, lat: float, lon: float) -> GeocodeResult:
+        """Devuelve error estructurado cuando la coordenada cae fuera del área."""
         return GeocodeResult(
             ok=False,
             lat=lat,
             lon=lon,
-            nombre=None,
-            fuente="validacion_espacial",
-            mensaje=(
+            name=None,
+            source="validacion_espacial",
+            message=(
                 "La coordenada está fuera del área cubierta por los grafos de "
                 f"Los Chillos (LAT {config.MIN_LAT}..{config.MAX_LAT}, "
                 f"LON {config.MIN_LON}..{config.MAX_LON}). "
                 "Indica un punto dentro del valle; no se inventaron coordenadas."
             ),
-            dentro_bbox=False,
+            within_bbox=False,
         )
 
-    def _elegir_candidato(
-        self, candidatos: list[dict[str, Any]], consulta: str
+    def _choose_candidate(
+        self, candidates: list[dict[str, Any]], query: str
     ) -> GeocodeResult:
         """Resuelve, o pide desambiguación si hay varios lugares lejanos."""
-        if not candidatos:
+        if not candidates:
             return GeocodeResult(
                 ok=False,
-                fuente="sin_resultado",
-                mensaje=(
-                    f"No pude geocodificar «{consulta}» dentro del Valle de los "
+                source="sin_resultado",
+                message=(
+                    f"No pude geocodificar «{query}» dentro del Valle de los "
                     "Chillos. Prueba con una referencia más específica "
                     "(sector + calle o un punto conocido). No se inventaron "
                     "coordenadas."
@@ -544,127 +562,130 @@ class Geocoder:
             )
 
         # Deduplicar por cercanía (mismo lugar con distinto display_name).
-        unicos: list[dict[str, Any]] = []
-        for c in candidatos:
-            if not config.dentro_bbox(float(c["lat"]), float(c["lon"])):
+        unique: list[dict[str, Any]] = []
+        for c in candidates:
+            if not config.is_within_bbox(float(c["lat"]), float(c["lon"])):
                 continue
             if any(
-                distancia_m(c["lat"], c["lon"], u["lat"], u["lon"]) < 50.0
-                for u in unicos
+                haversine_distance_m(c["lat"], c["lon"], u["lat"], u["lon"]) < 50.0
+                for u in unique
             ):
                 continue
-            unicos.append(c)
+            unique.append(c)
 
-        if not unicos:
+        if not unique:
             return GeocodeResult(
                 ok=False,
-                fuente="fuera_bbox",
-                mensaje=(
-                    f"Los resultados de «{consulta}» cayeron fuera del recorte "
+                source="fuera_bbox",
+                message=(
+                    f"Los resultados de «{query}» cayeron fuera del recorte "
                     "de los grafos de Los Chillos. No se usaron."
                 ),
-                dentro_bbox=False,
+                within_bbox=False,
             )
 
-        mejor = unicos[0]
-        rivales = [
+        best = unique[0]
+        rivals = [
             c
-            for c in unicos[1:]
-            if float(c.get("confianza", 0)) >= float(mejor.get("confianza", 0)) - 0.04
-            and distancia_m(c["lat"], c["lon"], mejor["lat"], mejor["lon"])
-            > config.AMBIGUEDAD_METROS
+            for c in unique[1:]
+            if float(c.get("confianza", 0)) >= float(best.get("confianza", 0)) - 0.04
+            and haversine_distance_m(c["lat"], c["lon"], best["lat"], best["lon"])
+            > config.AMBIGUITY_METERS
         ]
-        if rivales:
+        if rivals:
             return GeocodeResult(
                 ok=False,
-                nombre=mejor.get("nombre"),
-                fuente="desambiguacion",
-                confianza=float(mejor.get("confianza", 0)),
-                display_name=mejor.get("display_name"),
-                sector=mejor.get("sector") or None,
-                necesita_desambiguacion=True,
-                candidatos=unicos[:5],
-                mensaje=(
-                    f"Encontré varios lugares parecidos para «{consulta}». "
+                name=best.get("nombre"),
+                source="desambiguacion",
+                confidence=float(best.get("confianza", 0)),
+                display_name=best.get("display_name"),
+                sector=best.get("sector") or None,
+                needs_disambiguation=True,
+                candidates=unique[:5],
+                message=(
+                    f"Encontré varios lugares parecidos para «{query}». "
                     "¿A cuál te refieres? No se calculó la ruta hasta confirmar."
                 ),
             )
 
-        return self._resultado(mejor)
+        return self._build_result(best)
 
     # ------------------------------------------------------------------
     # Variantes de consulta para Nominatim
     # ------------------------------------------------------------------
-    def _variantes_nominatim(self, texto: str) -> list[str]:
-        limpio = limpiar_muletillas(texto)
-        if not limpio:
+    def _nominatim_variants(self, text: str) -> list[str]:
+        """Genera variantes de consulta ordenadas de más específica a general."""
+        cleaned = clean_colloquial_fillers(text)
+        if not cleaned:
             return []
 
-        partes = [p.strip() for p in limpio.split(",") if p.strip()]
-        principal = partes[0] if partes else limpio
-        sector_info = _detectar_sector(texto)
+        parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+        primary = parts[0] if parts else cleaned
+        sector_info = _detect_sector(text)
         sector = sector_info[0] if sector_info else ""
-        sector_municipio = sector_info[1] if sector_info else ""
+        municipality = sector_info[1] if sector_info else ""
 
-        variantes: list[str] = []
+        variants: list[str] = []
 
-        def agregar(q: str) -> None:
+        def add_variant(q: str) -> None:
             q = re.sub(r"\s+", " ", q).strip(" ,;")
-            if q and q.lower() not in {v.lower() for v in variantes}:
-                variantes.append(q)
+            if q and q.lower() not in {v.lower() for v in variants}:
+                variants.append(q)
 
         if sector:
-            if normalizar(principal) != normalizar(sector):
-                agregar(f"{principal}, {sector}")
-            agregar(f"{principal}, {sector_municipio}")
-        agregar(limpio)
-        if len(partes) > 1:
-            agregar(", ".join(partes[1:]) + f", {principal}")
-        agregar(principal)
+            if normalize_text(primary) != normalize_text(sector):
+                add_variant(f"{primary}, {sector}")
+            add_variant(f"{primary}, {municipality}")
+        add_variant(cleaned)
+        if len(parts) > 1:
+            add_variant(", ".join(parts[1:]) + f", {primary}")
+        add_variant(primary)
         if sector:
-            agregar(f"{sector}, {sector_municipio}")
-            agregar(sector)
-        return variantes
+            add_variant(f"{sector}, {municipality}")
+            add_variant(sector)
+        return variants
 
     @staticmethod
-    def _resultado_en_sector(resultado: dict[str, Any], sector: str) -> bool:
+    def _result_in_sector(result: dict[str, Any], sector: str) -> bool:
+        """Verifica si la dirección devuelta por Nominatim pertenece al sector."""
         if not sector:
             return True
-        texto = normalizar(str(resultado.get("display_name", "")))
-        direccion = resultado.get("address") or {}
-        texto += " " + normalizar(" ".join(str(v) for v in direccion.values()))
-        return normalizar(sector) in texto
+        text = normalize_text(str(result.get("display_name", "")))
+        address = result.get("address") or {}
+        text += " " + normalize_text(" ".join(str(v) for v in address.values()))
+        return normalize_text(sector) in text
 
-    def _candidatos_nominatim(
-        self, resultados: list[dict[str, Any]], consulta: str
+    def _nominatim_candidates(
+        self, results: list[dict[str, Any]], query: str
     ) -> list[dict[str, Any]]:
-        candidatos: list[dict[str, Any]] = []
-        for i, r in enumerate(resultados):
+        """Convierte resultados de Nominatim en candidatos dentro del bbox."""
+        candidates: list[dict[str, Any]] = []
+        for i, r in enumerate(results):
             try:
                 lat = float(r["lat"])
                 lon = float(r["lon"])
             except (KeyError, TypeError, ValueError):
                 continue
-            if not config.dentro_bbox(lat, lon):
+            if not config.is_within_bbox(lat, lon):
                 continue
-            direccion = r.get("address") or {}
+            address = r.get("address") or {}
             sector = (
-                direccion.get("suburb")
-                or direccion.get("neighbourhood")
-                or direccion.get("quarter")
-                or direccion.get("city_district")
-                or direccion.get("town")
-                or direccion.get("city")
+                address.get("suburb")
+                or address.get("neighbourhood")
+                or address.get("quarter")
+                or address.get("city_district")
+                or address.get("town")
+                or address.get("city")
                 or ""
             )
-            importancia = float(r.get("importance", 0.0) or 0.0)
+            importance = float(r.get("importance", 0.0) or 0.0)
             # Puntuación casi plana: el orden desempata, pero dos resultados
             # lejanos con importancia parecida deben activar desambiguación.
-            confianza = 0.88 + min(0.10, importancia / 15.0) - i * 0.005
-            candidatos.append(
+            confidence = 0.88 + min(0.10, importance / 15.0) - i * 0.005
+            candidates.append(
                 {
                     "id": f"NOM-{i}",
-                    "nombre": str(r.get("name") or r.get("display_name", consulta)),
+                    "nombre": str(r.get("name") or r.get("display_name", query)),
                     "lat": lat,
                     "lon": lon,
                     "sector": str(sector),
@@ -673,75 +694,75 @@ class Geocoder:
                     "proveedor": "nominatim",
                     "notas": "",
                     "aproximado": False,
-                    "confianza": round(min(0.99, confianza), 3),
-                    "display_name": str(r.get("display_name", consulta)),
-                    "importance": importancia,
+                    "confianza": round(min(0.99, confidence), 3),
+                    "display_name": str(r.get("display_name", query)),
+                    "importance": importance,
                     "_raw": r,
                 }
             )
-        candidatos.sort(key=lambda c: c["confianza"], reverse=True)
-        return candidatos
+        candidates.sort(key=lambda c: c["confianza"], reverse=True)
+        return candidates
 
-    def _buscar_nominatim(
-        self, texto: str, *, permitir_red: bool
+    def _search_nominatim(
+        self, text: str, *, allow_network: bool
     ) -> GeocodeResult:
-        usar_red = permitir_red
-        if not usar_red:
+        """Consulta Nominatim con variantes y guarda el resultado en caché."""
+        if not allow_network:
             return GeocodeResult(
                 ok=False,
-                fuente="sin_red",
-                mensaje=(
-                    f"«{texto}» no está en el catálogo local y la red está "
+                source="sin_red",
+                message=(
+                    f"«{text}» no está en el catálogo local y la red está "
                     "deshabilitada. No se inventaron coordenadas."
                 ),
             )
 
-        variantes = self._variantes_nominatim(texto)
-        sector_info = _detectar_sector(texto)
+        variants = self._nominatim_variants(text)
+        sector_info = _detect_sector(text)
         sector = sector_info[0] if sector_info else ""
-        respaldo: list[dict[str, Any]] = []
+        fallback_candidates: list[dict[str, Any]] = []
 
-        for variante in variantes:
-            resultados = self.nominatim.buscar(variante)
-            candidatos = self._candidatos_nominatim(resultados, texto)
-            if not candidatos:
+        for variant in variants:
+            results = self.nominatim.search(variant)
+            candidates = self._nominatim_candidates(results, text)
+            if not candidates:
                 continue
-            top_raw = candidatos[0].get("_raw") or {}
-            if sector and not self._resultado_en_sector(top_raw, sector):
+            top_raw = candidates[0].get("_raw") or {}
+            if sector and not self._result_in_sector(top_raw, sector):
                 # Guardar como respaldo y probar una variante más general.
-                respaldo = respaldo or candidatos
+                fallback_candidates = fallback_candidates or candidates
                 continue
-            resultado = self._elegir_candidato(candidatos, texto)
-            if resultado.ok and resultado.fuente == "nominatim":
-                candidato = candidatos[0]
-                self.catalogo.guardar_cache(texto, candidato)
-            return resultado
+            result = self._choose_candidate(candidates, text)
+            if result.ok and result.source == "nominatim":
+                candidate = candidates[0]
+                self.catalog.save_cache(text, candidate)
+            return result
 
-        if respaldo:
+        if fallback_candidates:
             return GeocodeResult(
                 ok=False,
-                fuente="desambiguacion",
-                mensaje=(
-                    f"Los resultados de Nominatim para «{texto}» no coinciden "
+                source="desambiguacion",
+                message=(
+                    f"Los resultados de Nominatim para «{text}» no coinciden "
                     f"con el sector «{sector}». Confirma cuál ubicación usar "
                     "o da una referencia más específica."
                 ),
-                necesita_desambiguacion=True,
-                candidatos=[
+                needs_disambiguation=True,
+                candidates=[
                     {k: v for k, v in c.items() if k != "_raw"}
-                    for c in respaldo[:5]
+                    for c in fallback_candidates[:5]
                 ],
             )
         return GeocodeResult(
             ok=False,
-            fuente="nominatim_sin_resultado",
-            mensaje=(
-                f"Nominatim no encontró «{texto}» dentro del viewbox del valle. "
+            source="nominatim_sin_resultado",
+            message=(
+                f"Nominatim no encontró «{text}» dentro del viewbox del valle. "
                 "Indica el sector y una calle o punto de referencia más "
                 "conocido. No se inventaron coordenadas."
                 + (
-                    f" (detalle: {self.nominatim.ultimo_error})"
-                    if self.nominatim.ultimo_error
+                    f" (detalle: {self.nominatim.last_error})"
+                    if self.nominatim.last_error
                     else ""
                 )
             ),
@@ -750,109 +771,109 @@ class Geocoder:
     # ------------------------------------------------------------------
     # API pública
     # ------------------------------------------------------------------
-    def resolver(
+    def resolve(
         self,
-        texto: Optional[str] = None,
+        text: Optional[str] = None,
         *,
         lat: Optional[float] = None,
         lon: Optional[float] = None,
-        permitir_red: Optional[bool] = None,
+        allow_network: Optional[bool] = None,
     ) -> GeocodeResult:
         """Resuelve texto o coordenadas directas a un punto del valle."""
-        usar_red = self.usar_red if permitir_red is None else permitir_red
+        use_network = self.use_network if allow_network is None else allow_network
 
         # 1. Coordenadas directas.
         if lat is not None or lon is not None:
             if lat is None or lon is None:
                 return GeocodeResult(
                     ok=False,
-                    fuente="datos_incompletos",
-                    mensaje="Faltan datos: se requiere lat y lon juntos.",
+                    source="datos_incompletos",
+                    message="Faltan datos: se requiere lat y lon juntos.",
                 )
             try:
                 lat_f, lon_f = float(lat), float(lon)
             except (TypeError, ValueError):
                 return GeocodeResult(
                     ok=False,
-                    fuente="datos_invalidos",
-                    mensaje="lat y lon deben ser números.",
+                    source="datos_invalidos",
+                    message="lat y lon deben ser números.",
                 )
             if not (math.isfinite(lat_f) and math.isfinite(lon_f)):
                 return GeocodeResult(
                     ok=False,
-                    fuente="datos_invalidos",
-                    mensaje="lat y lon deben ser números finitos.",
+                    source="datos_invalidos",
+                    message="lat y lon deben ser números finitos.",
                 )
-            if not config.dentro_bbox(lat_f, lon_f):
-                return self._fuera_bbox(lat_f, lon_f)
+            if not config.is_within_bbox(lat_f, lon_f):
+                return self._out_of_bbox(lat_f, lon_f)
             return GeocodeResult(
                 ok=True,
                 lat=lat_f,
                 lon=lon_f,
-                nombre="Coordenada directa",
-                fuente="coordenadas_directas",
-                confianza=1.0,
-                mensaje=f"Coordenada directa válida ({lat_f:.6f}, {lon_f:.6f}).",
-                dentro_bbox=True,
-                dentro_amenaza=self.threat.contiene(lat_f, lon_f),
+                name="Coordenada directa",
+                source="coordenadas_directas",
+                confidence=1.0,
+                message=f"Coordenada directa válida ({lat_f:.6f}, {lon_f:.6f}).",
+                within_bbox=True,
+                within_threat=self.threat.contains(lat_f, lon_f),
             )
 
-        texto = str(texto or "").strip()
-        if not texto:
+        clean_text = str(text or "").strip()
+        if not clean_text:
             return GeocodeResult(
                 ok=False,
-                fuente="datos_incompletos",
-                mensaje="Falta el lugar de origen: indica una dirección o (lat, lon).",
+                source="datos_incompletos",
+                message="Falta el lugar de origen: indica una dirección o (lat, lon).",
             )
 
         # 1b. Texto con formato "lat, lon".
-        m = self._directas_re.match(texto.replace(";", ","))
-        if m:
+        match = self._direct_coords_re.match(clean_text.replace(";", ","))
+        if match:
             try:
-                lat_f = float(m.group(1).replace(",", "."))
-                lon_f = float(m.group(2).replace(",", "."))
+                lat_f = float(match.group(1).replace(",", "."))
+                lon_f = float(match.group(2).replace(",", "."))
             except ValueError:
                 pass
             else:
-                if config.dentro_bbox(lat_f, lon_f):
+                if config.is_within_bbox(lat_f, lon_f):
                     return GeocodeResult(
                         ok=True,
                         lat=lat_f,
                         lon=lon_f,
-                        nombre="Coordenada directa",
-                        fuente="coordenadas_directas",
-                        confianza=1.0,
-                        mensaje=(
+                        name="Coordenada directa",
+                        source="coordenadas_directas",
+                        confidence=1.0,
+                        message=(
                             f"Coordenada directa válida ({lat_f:.6f}, {lon_f:.6f})."
                         ),
-                        dentro_bbox=True,
-                        dentro_amenaza=self.threat.contiene(lat_f, lon_f),
+                        within_bbox=True,
+                        within_threat=self.threat.contains(lat_f, lon_f),
                     )
-                return self._fuera_bbox(lat_f, lon_f)
+                return self._out_of_bbox(lat_f, lon_f)
 
         # 2. Chroma (si el orquestador inyectó la colección).
         if self.place_index is not None:
-            candidatos = self.place_index.buscar(texto)
-            if candidatos:
-                resultado = self._elegir_candidato(candidatos, texto)
-                if resultado.ok or resultado.necesita_desambiguacion:
-                    return resultado
+            candidates = self.place_index.search(clean_text)
+            if candidates:
+                result = self._choose_candidate(candidates, clean_text)
+                if result.ok or result.needs_disambiguation:
+                    return result
 
         # 3. Catálogo local + caché de consultas previas.
-        candidatos = self.catalogo.buscar(texto)
-        if candidatos:
-            resultado = self._elegir_candidato(candidatos, texto)
-            if resultado.ok or resultado.necesita_desambiguacion:
-                return resultado
+        candidates = self.catalog.search(clean_text)
+        if candidates:
+            result = self._choose_candidate(candidates, clean_text)
+            if result.ok or result.needs_disambiguation:
+                return result
 
         # 4. Nominatim acotado al viewbox.
-        return self._buscar_nominatim(texto, permitir_red=usar_red)
+        return self._search_nominatim(clean_text, allow_network=use_network)
 
-    def resolver_lote(
+    def resolve_batch(
         self,
-        textos: Iterable[str],
+        texts: Iterable[str],
         *,
-        permitir_red: Optional[bool] = None,
+        allow_network: Optional[bool] = None,
     ) -> list[GeocodeResult]:
         """Resuelve una lista de textos manteniendo la misma política de red."""
-        return [self.resolver(t, permitir_red=permitir_red) for t in textos]
+        return [self.resolve(t, allow_network=allow_network) for t in texts]

@@ -11,49 +11,49 @@ import pytest
 from ruta_segura import config
 from ruta_segura.core import SafePointRegistry
 from ruta_segura.geocoding import (
-    CatalogoLugares,
     Geocoder,
     NominatimClient,
-    limpiar_muletillas,
+    PlaceCatalog,
+    clean_colloquial_fillers,
 )
 from ruta_segura.graph import get_network
-from ruta_segura.routing import _plan_brigada, _plan_evacuacion
+from ruta_segura.routing import plan_brigade, plan_evacuation
 
 
 @pytest.fixture(autouse=True)
-def cupos_limpios(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    monkeypatch.setattr(config, "ESTADO_CUPOS", tmp_path / "estado_cupos.json")
-    SafePointRegistry.reiniciar_singleton()
-    registro = SafePointRegistry.instancia()
-    registro.reiniciar_cupos()
+def clean_capacities(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    monkeypatch.setattr(config, "CAPACITY_STATE_PATH", tmp_path / "estado_cupos.json")
+    SafePointRegistry.reset_singleton()
+    registry = SafePointRegistry.instance()
+    registry.reset_capacities()
     yield
-    SafePointRegistry.reiniciar_singleton()
+    SafePointRegistry.reset_singleton()
 
 
-def _mapa_de(payload: dict[str, Any]) -> Path:
+def _map_path_from(payload: dict[str, Any]) -> Path:
     assert payload.get("mapa"), "La salida no incluye la ruta del mapa."
     return config.BASE_DIR / payload["mapa"]
 
 
-def _raw(tool: Any, payload: dict[str, Any]) -> str:
+def _raw_invoke(tool: Any, payload: dict[str, Any]) -> str:
     return tool.invoke(payload) if hasattr(tool, "invoke") else tool(**payload)
 
 
 # ---------------------------------------------------------------------------
 # Geocodificación
 # ---------------------------------------------------------------------------
-def test_geocodificacion_mercado_conocoto():
-    geocoder = Geocoder(usar_red=False)
-    r = geocoder.resolver("Mercado de Conocoto")
+def test_geocoding_mercado_conocoto():
+    geocoder = Geocoder(use_network=False)
+    r = geocoder.resolve("Mercado de Conocoto")
     assert r.ok
     assert r.lat == pytest.approx(-0.2976612, abs=0.001)
     assert r.lon == pytest.approx(-78.4802209, abs=0.001)
-    assert config.dentro_bbox(r.lat, r.lon)
+    assert config.is_within_bbox(r.lat, r.lon)
 
 
-def test_geocodificacion_lista_brigada():
-    geocoder = Geocoder(usar_red=False)
-    referencias = [
+def test_geocoding_brigade_list():
+    geocoder = Geocoder(use_network=False)
+    references = [
         "junto al Mercado de Conocoto",
         "Av. Ilaló y río San Pedro",
         "San Rafael, cerca del puente",
@@ -61,43 +61,43 @@ def test_geocodificacion_lista_brigada():
         "Sangolquí, barrio Selva Alegre",
         "El Triángulo, calle Isla Floreana",
     ]
-    for texto in referencias:
-        r = geocoder.resolver(texto)
-        assert r.ok, f"No se pudo resolver {texto!r}: {r.mensaje}"
-        assert config.dentro_bbox(r.lat, r.lon)
+    for text in references:
+        r = geocoder.resolve(text)
+        assert r.ok, f"No se pudo resolver {text!r}: {r.message}"
+        assert config.is_within_bbox(r.lat, r.lon)
 
 
-def test_desambiguacion_isla_floreana():
-    geocoder = Geocoder(usar_red=False)
-    r = geocoder.resolver("Isla Floreana")
+def test_disambiguation_isla_floreana():
+    geocoder = Geocoder(use_network=False)
+    r = geocoder.resolve("Isla Floreana")
     assert not r.ok
-    assert r.necesita_desambiguacion
-    assert len(r.candidatos) >= 2
+    assert r.needs_disambiguation
+    assert len(r.candidates) >= 2
 
 
-def test_coordenada_fuera_del_bbox():
-    geocoder = Geocoder(usar_red=False)
-    r = geocoder.resolver(lat=-0.183571, lon=-78.484458)  # Parque La Carolina
+def test_coordinate_out_of_bbox():
+    geocoder = Geocoder(use_network=False)
+    r = geocoder.resolve(lat=-0.183571, lon=-78.484458)  # Parque La Carolina
     assert not r.ok
-    assert r.dentro_bbox is False
-    assert "fuera" in r.mensaje.lower()
+    assert r.within_bbox is False
+    assert "fuera" in r.message.lower()
 
 
-def test_normalizacion_y_variantes_nominatim():
-    assert limpiar_muletillas("junto al Mercado de Conocoto") == "mercado de conocoto"
-    assert limpiar_muletillas("San Rafael, cerca del puente") == "san rafael"
-    assert limpiar_muletillas("Capelo, junto a la quebrada") == "capelo"
+def test_normalization_and_nominatim_variants():
+    assert clean_colloquial_fillers("junto al Mercado de Conocoto") == "mercado de conocoto"
+    assert clean_colloquial_fillers("San Rafael, cerca del puente") == "san rafael"
+    assert clean_colloquial_fillers("Capelo, junto a la quebrada") == "capelo"
 
-    geocoder = Geocoder(usar_red=False)
-    variantes = geocoder._variantes_nominatim("Capelo, junto a la quebrada")
-    assert "capelo, Sangolquí" in variantes
-    assert "capelo" in variantes
+    geocoder = Geocoder(use_network=False)
+    variants = geocoder._nominatim_variants("Capelo, junto a la quebrada")
+    assert "capelo, Sangolquí" in variants
+    assert "capelo" in variants
 
 
-def test_nominatim_parametros_obligatorios(monkeypatch):
-    capturado = {}
+def test_nominatim_required_params(monkeypatch):
+    captured = {}
 
-    class Respuesta:
+    class FakeResponse:
         def raise_for_status(self):
             return None
 
@@ -105,26 +105,26 @@ def test_nominatim_parametros_obligatorios(monkeypatch):
             return []
 
     def fake_get(url, params=None, headers=None, timeout=None):
-        capturado["url"] = url
-        capturado["params"] = params
-        capturado["headers"] = headers
-        return Respuesta()
+        captured["url"] = url
+        captured["params"] = params
+        captured["headers"] = headers
+        return FakeResponse()
 
     monkeypatch.setattr("ruta_segura.geocoding.requests.get", fake_get)
-    cliente = NominatimClient(intervalo_s=0)
-    assert cliente.buscar("Mercado de Conocoto") == []
-    assert capturado["params"]["countrycodes"] == "ec"
-    assert capturado["params"]["bounded"] == 1
-    assert capturado["params"]["viewbox"] == config.VIEWBOX
-    assert "RutaSegura" in capturado["headers"]["User-Agent"]
+    client = NominatimClient(interval_s=0)
+    assert client.search("Mercado de Conocoto") == []
+    assert captured["params"]["countrycodes"] == "ec"
+    assert captured["params"]["bounded"] == 1
+    assert captured["params"]["viewbox"] == config.VIEWBOX
+    assert "RutaSegura" in captured["headers"]["User-Agent"]
 
 
-def test_fallback_nominatim_y_cache(tmp_path):
+def test_nominatim_fallback_and_cache(tmp_path):
     class FakeNominatim(NominatimClient):
         def __init__(self):
-            self.ultimo_error = ""
+            self.last_error = ""
 
-        def buscar(self, texto, limite=5):
+        def search(self, text, limit=5):
             return [
                 {
                     "lat": "-0.3010",
@@ -137,54 +137,54 @@ def test_fallback_nominatim_y_cache(tmp_path):
             ]
 
     cache = tmp_path / "cache.json"
-    catalogo = CatalogoLugares(cache_path=cache)
+    catalog = PlaceCatalog(cache_path=cache)
     geocoder = Geocoder(
-        catalogo=catalogo,
+        catalog=catalog,
         nominatim=FakeNominatim(),
-        usar_red=True,
+        use_network=True,
     )
-    r = geocoder.resolver("Dirección de prueba 123")
+    r = geocoder.resolve("Dirección de prueba 123")
     assert r.ok
-    assert r.fuente == "nominatim"
+    assert r.source == "nominatim"
     assert cache.exists()
 
     # La segunda consulta ya sale de la caché local, sin red.
-    catalogo2 = CatalogoLugares(cache_path=cache)
-    geocoder2 = Geocoder(catalogo=catalogo2, usar_red=False)
-    r2 = geocoder2.resolver("Dirección de prueba 123")
+    catalog2 = PlaceCatalog(cache_path=cache)
+    geocoder2 = Geocoder(catalog=catalog2, use_network=False)
+    r2 = geocoder2.resolve("Dirección de prueba 123")
     assert r2.ok
-    assert r2.fuente == "catalogo_local"
+    assert r2.source == "catalogo_local"
 
 
-def test_permitir_red_false_anula_usar_red() -> None:
+def test_allow_network_false_overrides_use_network() -> None:
     class FakeNominatim(NominatimClient):
         def __init__(self):
-            self.llamadas = 0
-            self.ultimo_error = ""
+            self.calls = 0
+            self.last_error = ""
 
-        def buscar(self, texto, limite=5):
-            self.llamadas += 1
+        def search(self, text, limit=5):
+            self.calls += 1
             return []
 
     fake = FakeNominatim()
-    geocoder = Geocoder(nominatim=fake, usar_red=True)
-    r = geocoder.resolver(
-        "zzzz calle inventada 12345", permitir_red=False
+    geocoder = Geocoder(nominatim=fake, use_network=True)
+    r = geocoder.resolve(
+        "zzzz calle inventada 12345", allow_network=False
     )
 
     assert not r.ok
-    assert r.fuente == "sin_red"
-    assert fake.llamadas == 0
+    assert r.source == "sin_red"
+    assert fake.calls == 0
 
 
-def test_permitir_red_true_anula_usar_red(tmp_path) -> None:
+def test_allow_network_true_overrides_use_network(tmp_path) -> None:
     class FakeNominatim(NominatimClient):
         def __init__(self):
-            self.llamadas = 0
-            self.ultimo_error = ""
+            self.calls = 0
+            self.last_error = ""
 
-        def buscar(self, texto, limite=5):
-            self.llamadas += 1
+        def search(self, text, limit=5):
+            self.calls += 1
             return [
                 {
                     "lat": "-0.3010",
@@ -197,98 +197,98 @@ def test_permitir_red_true_anula_usar_red(tmp_path) -> None:
             ]
 
     fake = FakeNominatim()
-    catalogo = CatalogoLugares(cache_path=tmp_path / "cache.json")
+    catalog = PlaceCatalog(cache_path=tmp_path / "cache.json")
     geocoder = Geocoder(
-        catalogo=catalogo, nominatim=fake, usar_red=False
+        catalog=catalog, nominatim=fake, use_network=False
     )
-    r = geocoder.resolver("Dirección de prueba 123", permitir_red=True)
+    r = geocoder.resolve("Dirección de prueba 123", allow_network=True)
 
     assert r.ok
-    assert r.fuente == "nominatim"
-    assert fake.llamadas == 1
+    assert r.source == "nominatim"
+    assert fake.calls == 1
 
 
 # ---------------------------------------------------------------------------
 # Puntos seguros y grafo seguro
 # ---------------------------------------------------------------------------
-def test_filtro_de_puntos_seguros():
-    registro = SafePointRegistry.instancia()
-    ids = {p.id for p in registro.candidatos()}
+def test_safe_points_filter():
+    registry = SafePointRegistry.instance()
+    ids = {p.id for p in registry.candidates()}
     assert ids == {"PS-11", "PS-27", "PS-12", "PS-28"}
 
 
-def test_sin_cupos_disponibles():
-    registro = SafePointRegistry.instancia()
-    for p in registro.candidatos(requerir_cupo=False):
-        assert registro.ocupar(p.id, p.capacidad)
-    payload = _plan_evacuacion(
+def test_no_available_capacity():
+    registry = SafePointRegistry.instance()
+    for p in registry.candidates(require_capacity=False):
+        assert registry.occupy(p.id, p.capacity)
+    payload = plan_evacuation(
         {"nombre": "Mercado de Conocoto", "lat": -0.2976612, "lon": -78.4802209},
         True,
         False,
-        usar_red=False,
+        use_network=False,
     )
     assert payload["ok"] is False
     assert payload["error"] == "sin_cupo"
 
 
-def test_grafo_seguro_elimina_aristas_cotopaxi():
-    red = get_network()
-    assert red.seguro["walk"].number_of_edges() < red.completo["walk"].number_of_edges()
-    assert red.seguro["drive"].number_of_edges() < red.completo["drive"].number_of_edges()
-    assert red.eliminadas["walk"] > 0
-    assert red.eliminadas["drive"] > 0
+def test_safe_graph_removes_cotopaxi_edges():
+    network = get_network()
+    assert network.safe["walk"].number_of_edges() < network.complete["walk"].number_of_edges()
+    assert network.safe["drive"].number_of_edges() < network.complete["drive"].number_of_edges()
+    assert network.removed_edges["walk"] > 0
+    assert network.removed_edges["drive"] > 0
 
 
 # ---------------------------------------------------------------------------
 # Ruta de evacuación
 # ---------------------------------------------------------------------------
-def test_ruta_evacuacion_mercado():
-    payload = _plan_evacuacion(
+def test_evacuation_route_market():
+    payload = plan_evacuation(
         {"nombre": "Mercado de Conocoto", "lat": -0.2976612, "lon": -78.4802209},
         True,
         True,
-        usar_red=False,
+        use_network=False,
     )
     assert payload["ok"] is True
     assert payload["destino"]["id"] == "PS-11"
     assert payload["distancia_km"] > 0
     assert payload["requiere_vehiculo_brigada"] is True
     assert payload["comparacion"]["seguro_km"] > 0
-    assert _mapa_de(payload).exists()
+    assert _map_path_from(payload).exists()
 
 
-def test_origen_dentro_de_amenaza():
-    payload = _plan_evacuacion(
+def test_origin_inside_threat_zone():
+    payload = plan_evacuation(
         {"nombre": "Av. Ilaló y río San Pedro", "lat": -0.3015, "lon": -78.4625},
         True,
         False,
-        usar_red=False,
+        use_network=False,
     )
     assert payload["ok"] is True
     assert payload["salida_zona"]["dentro_amenaza"] is True
     assert payload["salida_zona"]["tramo_m"] >= 0
     assert payload["comparacion"]["completo_cruza_cotopaxi"] is True
     assert payload["comparacion"]["seguro_cruza_cotopaxi"] is True
-    assert _mapa_de(payload).exists()
+    assert _map_path_from(payload).exists()
 
 
-def test_comparacion_cruza_zona():
-    payload = _plan_evacuacion(
+def test_comparison_crosses_threat_zone():
+    payload = plan_evacuation(
         {"nombre": "San Rafael", "lat": -0.3094053, "lon": -78.4557658},
         True,
         False,
-        usar_red=False,
+        use_network=False,
     )
     assert payload["ok"] is True
     assert payload["comparacion"]["completo_cruza_cotopaxi"] is True
     assert payload["comparacion"]["seguro_cruza_cotopaxi"] is False
 
 
-def test_salida_json_compacta():
-    from ruta_segura import ruta_evacuacion
+def test_compact_json_output():
+    from ruta_segura import evacuate_route_tool
 
-    salida = _raw(
-        ruta_evacuacion,
+    output = _raw_invoke(
+        evacuate_route_tool,
         {
             "origen": {
                 "nombre": "Mercado de Conocoto",
@@ -299,22 +299,22 @@ def test_salida_json_compacta():
             "movilidad_reducida": False,
         },
     )
-    assert isinstance(salida, str)
-    assert "\n" not in salida
-    payload = json.loads(salida)
+    assert isinstance(output, str)
+    assert "\n" not in output
+    payload = json.loads(output)
     assert payload["ok"] is True
     assert "aviso" not in payload
-    assert "EJERCICIO ACADÉMICO" not in salida
+    assert "EJERCICIO ACADÉMICO" not in output
 
 
-def test_mapa_contiene_capas():
-    payload = _plan_evacuacion(
+def test_map_contains_layers():
+    payload = plan_evacuation(
         {"nombre": "Mercado de Conocoto", "lat": -0.2976612, "lon": -78.4802209},
         True,
         False,
-        usar_red=False,
+        use_network=False,
     )
-    html = _mapa_de(payload).read_text(encoding="utf-8")
+    html = _map_path_from(payload).read_text(encoding="utf-8")
     assert "Cotopaxi" in html
     assert "Ruta segura" in html
     assert "Ejercicio académico" in html
@@ -323,27 +323,27 @@ def test_mapa_contiene_capas():
     assert "<summary>⚠️ Aviso del simulacro</summary>" in html
 
 
-def test_mapa_layer_control_se_agrega_despues_de_capas():
-    evac = _plan_evacuacion(
+def test_map_layer_control_added_after_layers():
+    evac = plan_evacuation(
         {"nombre": "Mercado de Conocoto", "lat": -0.2976612, "lon": -78.4802209},
         True,
         False,
-        usar_red=False,
+        use_network=False,
     )
-    html_evac = _mapa_de(evac).read_text(encoding="utf-8")
+    html_evac = _map_path_from(evac).read_text(encoding="utf-8")
     assert "L.control.layers(" in html_evac
     assert "var geo_json_" in html_evac
     assert html_evac.rindex("var geo_json_") < html_evac.index("L.control.layers(")
 
-    brigada = _plan_brigada(
-        PERSONAS[:2], "camioneta doble cabina", usar_red=False
+    brigade = plan_brigade(
+        SAMPLE_PEOPLE[:2], "camioneta doble cabina", use_network=False
     )
-    html_brigada = _mapa_de(brigada).read_text(encoding="utf-8")
-    assert "L.control.layers(" in html_brigada
-    assert "var geo_json_" in html_brigada
-    assert "var feature_group_" in html_brigada
-    assert html_brigada.rindex("var geo_json_") < html_brigada.index("L.control.layers(")
-    assert html_brigada.rindex("var feature_group_") < html_brigada.index(
+    html_brigade = _map_path_from(brigade).read_text(encoding="utf-8")
+    assert "L.control.layers(" in html_brigade
+    assert "var geo_json_" in html_brigade
+    assert "var feature_group_" in html_brigade
+    assert html_brigade.rindex("var geo_json_") < html_brigade.index("L.control.layers(")
+    assert html_brigade.rindex("var feature_group_") < html_brigade.index(
         "L.control.layers("
     )
 
@@ -351,7 +351,7 @@ def test_mapa_layer_control_se_agrega_despues_de_capas():
 # ---------------------------------------------------------------------------
 # Ruta de brigada
 # ---------------------------------------------------------------------------
-PERSONAS = [
+SAMPLE_PEOPLE = [
     {
         "nombre": "Pedro Simbaña",
         "direccion": "junto al Mercado de Conocoto",
@@ -386,19 +386,19 @@ PERSONAS = [
 ]
 
 
-def test_brigada_camioneta_doble_cabina():
-    payload = _plan_brigada(PERSONAS, "camioneta doble cabina", usar_red=False)
+def test_brigade_pickup_truck():
+    payload = plan_brigade(SAMPLE_PEOPLE, "camioneta doble cabina", use_network=False)
     assert payload["ok"] is True
     assert payload["personas"] == 8
     assert payload["sillas_ruedas"] == 2
     assert payload["total"]["viajes"] == 3
     assert payload["viajes"][0]["ocupacion"] == 4
     assert "tsp" in payload["viajes"][0]
-    assert _mapa_de(payload).exists()
+    assert _map_path_from(payload).exists()
 
 
-def test_brigada_acepta_alias_del_multimodal():
-    personas = [
+def test_brigade_accepts_multimodal_aliases():
+    people = [
         {
             "nombre": "Familia Cando",
             "direccion_referencia": "San Rafael, cerca del puente",
@@ -406,20 +406,20 @@ def test_brigada_acepta_alias_del_multimodal():
             "cantidad_personas": 3,
         }
     ]
-    payload = _plan_brigada(
-        personas, "furgoneta adaptada", usar_red=False
+    payload = plan_brigade(
+        people, "furgoneta adaptada", use_network=False
     )
 
     assert payload["ok"] is True
     assert payload["personas"] == 3
     assert payload["sillas_ruedas"] == 0
-    assert _mapa_de(payload).exists()
+    assert _map_path_from(payload).exists()
 
 
-def test_brigada_distancia_incluye_tramo_de_salida(monkeypatch):
+def test_brigade_distance_includes_exit_segment(monkeypatch):
     from ruta_segura import routing
 
-    personas = [
+    people = [
         {
             "nombre": "Dentro de Cotopaxi",
             "lat": -0.3015,
@@ -430,41 +430,41 @@ def test_brigada_distancia_incluye_tramo_de_salida(monkeypatch):
 
     original = routing.path_length
     monkeypatch.setattr(routing, "path_length", lambda _G, _p: 1000.0)
-    payload = _plan_brigada(personas, "camioneta doble cabina", usar_red=False)
+    payload = plan_brigade(people, "camioneta doble cabina", use_network=False)
     monkeypatch.setattr(routing, "path_length", original)
 
     assert payload["ok"] is True
-    viaje = payload["viajes"][0]
-    assert viaje["salida_zona_m"] > 0
+    trip = payload["viajes"][0]
+    assert trip["salida_zona_m"] > 0
     # Tres tramos de 1 km (base -> persona -> destino -> base) más la salida.
-    esperado = round((3 * 1000.0 + viaje["salida_zona_m"]) / 1000.0, 2)
-    assert viaje["distancia_km"] == pytest.approx(esperado, abs=0.01)
+    expected = round((3 * 1000.0 + trip["salida_zona_m"]) / 1000.0, 2)
+    assert trip["distancia_km"] == pytest.approx(expected, abs=0.01)
 
 
-def test_brigada_furgoneta_adaptada():
-    payload = _plan_brigada(PERSONAS, "furgoneta adaptada", usar_red=False)
+def test_brigade_adapted_van():
+    payload = plan_brigade(SAMPLE_PEOPLE, "furgoneta adaptada", use_network=False)
     assert payload["ok"] is True
     assert payload["total"]["viajes"] == 2
-    assert _mapa_de(payload).exists()
+    assert _map_path_from(payload).exists()
 
 
-def test_brigada_vehiculo_invalido():
-    payload = _plan_brigada(PERSONAS, "", usar_red=False)
+def test_brigade_invalid_vehicle():
+    payload = plan_brigade(SAMPLE_PEOPLE, "", use_network=False)
     assert payload["ok"] is False
     assert payload["error"] == "vehiculo_invalido"
     assert "camioneta doble cabina" in payload["opciones"]
     assert "furgoneta adaptada" in payload["opciones"]
 
 
-def test_direccion_desconocida_con_sector_no_colapsa_al_centroide(tmp_path: Path):
-    llamadas: list[str] = []
+def test_unknown_address_with_sector_does_not_collapse_to_centroid(tmp_path: Path):
+    calls: list[str] = []
 
     class FakeNominatim(NominatimClient):
         def __init__(self):
-            self.ultimo_error = ""
+            self.last_error = ""
 
-        def buscar(self, texto: str, limite: int = 5):
-            llamadas.append(texto)
+        def search(self, text: str, limit: int = 5):
+            calls.append(text)
             return [
                 {
                     "lat": "-0.2990",
@@ -476,18 +476,18 @@ def test_direccion_desconocida_con_sector_no_colapsa_al_centroide(tmp_path: Path
                 }
             ]
 
-    catalogo = CatalogoLugares(cache_path=tmp_path / "cache.json")
-    geocoder = Geocoder(catalogo=catalogo, nominatim=FakeNominatim(), usar_red=True)
-    r = geocoder.resolver("Calle García Moreno 450, Conocoto")
+    catalog = PlaceCatalog(cache_path=tmp_path / "cache.json")
+    geocoder = Geocoder(catalog=catalog, nominatim=FakeNominatim(), use_network=True)
+    r = geocoder.resolve("Calle García Moreno 450, Conocoto")
     assert r.ok is True
-    assert r.fuente == "nominatim"
-    assert llamadas
+    assert r.source == "nominatim"
+    assert calls
 
 
-def test_expandir_personas_respeta_sillas_ruedas_en_grupos():
-    from ruta_segura.routing import _expandir_personas
+def test_expand_people_respects_wheelchairs_in_groups():
+    from ruta_segura.routing import expand_people
 
-    grupo = [
+    group = [
         {
             "nombre": "Familia Pérez",
             "direccion": "Mercado de Conocoto",
@@ -496,34 +496,32 @@ def test_expandir_personas_respeta_sillas_ruedas_en_grupos():
             "sillas_ruedas": 1,
         }
     ]
-    expandidas = _expandir_personas(grupo)
-    assert len(expandidas) == 3
-    sillas = [p for p in expandidas if "silla" in p["condicion"].lower()]
-    assert len(sillas) == 1
+    expanded = expand_people(group)
+    assert len(expanded) == 3
+    wheelchairs = [p for p in expanded if "silla" in p["condicion"].lower()]
+    assert len(wheelchairs) == 1
 
 
-def test_ruta_evacuacion_a_pie_none_devuelve_error_como_dato():
-    from ruta_segura.routing import ruta_evacuacion
+def test_evacuate_route_none_on_foot_returns_data_error():
+    from ruta_segura.routing import evacuate_route_tool
 
-    raw = ruta_evacuacion.invoke(
+    raw = evacuate_route_tool.invoke(
         {"origen": {"nombre": "Mercado de Conocoto"}, "a_pie": None}
     )
-    datos = json.loads(raw)
-    assert datos["ok"] is False
-    assert datos["error"] == "datos_incompletos"
+    data = json.loads(raw)
+    assert data["ok"] is False
+    assert data["error"] == "datos_incompletos"
 
 
-def test_mapa_escapa_html_en_popups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from ruta_segura import maps
-
-    monkeypatch.setattr(config, "SALIDAS", tmp_path)
-    payload = _plan_evacuacion(
+def test_map_escapes_html_in_popups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(config, "OUTPUTS_DIR", tmp_path)
+    payload = plan_evacuation(
         {"nombre": '<script>alert("xss")</script>', "lat": -0.2976, "lon": -78.4802},
-        a_pie=True,
-        movilidad_reducida=False,
-        usar_red=False,
+        on_foot=True,
+        reduced_mobility=False,
+        use_network=False,
     )
     assert payload["ok"] is True
-    contenido = Path(payload["mapa"]).read_text(encoding="utf-8")
-    assert '<script>alert("xss")</script>' not in contenido
-    assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in contenido
+    content = Path(payload["mapa"]).read_text(encoding="utf-8")
+    assert '<script>alert("xss")</script>' not in content
+    assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in content

@@ -6,6 +6,6 @@ multimodal y acción. La configuración común vive en :mod:`asistente.config`.
 
 from __future__ import annotations
 
-from .config import AVISO_ACADEMICO, ConfiguracionError
+from .config import ACADEMIC_NOTICE, ConfigurationError
 
-__all__ = ["AVISO_ACADEMICO", "ConfiguracionError"]
+__all__ = ["ACADEMIC_NOTICE", "ConfigurationError"]

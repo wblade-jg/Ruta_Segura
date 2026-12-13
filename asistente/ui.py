@@ -17,355 +17,355 @@ from langchain_core.messages import HumanMessage, ToolMessage
 
 from ruta_segura.core import BASE_DIR
 
-from .multimodal import CARPETA_IMAGENES, CARPETA_UPLOADS, TIPOS_IMAGEN
+from .multimodal import ALLOWED_IMAGE_TYPES, IMAGES_DIR_PATH, UPLOADS_DIR_PATH
 
 
 # ---------------------------------------------------------------------------
 # Mensajes del agente
 # ---------------------------------------------------------------------------
-_RUTA_MAPA = (
+_MAP_PATH_PATTERN = (
     r"(?:(?:https?://(?:localhost|127\.0\.0\.1)(?::\d+)?)?/|\./)?"
     r"salidas/[\w.-]+\.html"
 )
-_REFERENCIA_MAPA = (
-    rf"(?:\[[^\]\r\n]*\]\(<?{_RUTA_MAPA}>?\)|\x60{_RUTA_MAPA}\x60"
-    rf"|<{_RUTA_MAPA}>|(?<![\w/]){_RUTA_MAPA})"
+_MAP_REF_PATTERN = (
+    rf"(?:\[[^\]\r\n]*\]\(<?{_MAP_PATH_PATTERN}>?\)|\x60{_MAP_PATH_PATTERN}\x60"
+    rf"|<{_MAP_PATH_PATTERN}>|(?<![\w/]){_MAP_PATH_PATTERN})"
 )
-_ENLACE_MAPA = re.compile(_REFERENCIA_MAPA, re.IGNORECASE)
-_MENSAJE_MAPA = re.compile(
+_MAP_LINK_RE = re.compile(_MAP_REF_PATTERN, re.IGNORECASE)
+_MAP_INVITE_RE = re.compile(
     rf"[ \t]*\b(?:puedes?[ \t]+)?(?:consultar|visualizar|ver|abrir)[ \t]+"
-    rf"(?:el[ \t]+mapa|la[ \t]+ruta)[^:\r\n.!?]{{0,80}}:\s*{_REFERENCIA_MAPA}\.?",
+    rf"(?:el[ \t]+mapa|la[ \t]+ruta)[^:\r\n.!?]{{0,80}}:\s*{_MAP_REF_PATTERN}\.?",
     re.IGNORECASE,
 )
 
 
-def ocultar_referencias_mapa(texto: str) -> str:
+def hide_map_references(text: str) -> str:
     """Quita del chat los enlaces a mapas locales y su invitación a consultarlos."""
-    if not _ENLACE_MAPA.search(texto):
-        return texto
+    if not _MAP_LINK_RE.search(text):
+        return text
 
-    texto = _MENSAJE_MAPA.sub("", texto)
-    texto = _ENLACE_MAPA.sub("", texto)
-    return re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", texto).strip()
+    text = _MAP_INVITE_RE.sub("", text)
+    text = _MAP_LINK_RE.sub("", text)
+    return re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", text).strip()
 
 
-def texto_de_contenido(contenido: Any) -> str:
+def extract_text_from_content(content: Any) -> str:
     """Extrae texto de un contenido de LangChain (``str`` o bloques)."""
-    if isinstance(contenido, str):
-        return contenido
-    if isinstance(contenido, list):
-        partes: list[str] = []
-        for bloque in contenido:
-            if isinstance(bloque, str):
-                partes.append(bloque)
-            elif isinstance(bloque, dict):
-                texto = bloque.get("text") or bloque.get("content")
-                if texto:
-                    partes.append(str(texto))
-        return "\n".join(partes).strip()
-    return str(contenido)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                text = block.get("text") or block.get("content")
+                if text:
+                    parts.append(str(text))
+        return "\n".join(parts).strip()
+    return str(content)
 
 
-def ultima_respuesta(resultado: Any) -> str:
+def get_last_response(result: Any) -> str:
     """Devuelve el texto del último mensaje del estado del agente."""
-    mensajes = (
-        resultado.get("messages", [])
-        if isinstance(resultado, dict)
-        else getattr(resultado, "messages", [])
+    messages = (
+        result.get("messages", [])
+        if isinstance(result, dict)
+        else getattr(result, "messages", [])
     )
-    if not mensajes:
+    if not messages:
         return ""
-    ultimo = mensajes[-1]
-    contenido = getattr(ultimo, "content", ultimo)
-    return texto_de_contenido(contenido)
+    last_message = messages[-1]
+    content = getattr(last_message, "content", last_message)
+    return extract_text_from_content(content)
 
 
-def _contenido_de(mensaje: Any) -> Any:
-    if isinstance(mensaje, dict):
-        return mensaje.get("content")
-    return getattr(mensaje, "content", None)
+def _get_message_content(message: Any) -> Any:
+    """Obtiene el contenido de un mensaje tipo dict u objeto LangChain."""
+    if isinstance(message, dict):
+        return message.get("content")
+    return getattr(message, "content", None)
 
 
-def _es_respuesta_de_tool(mensaje: Any) -> bool:
+def _is_tool_message(message: Any) -> bool:
     """Detecta respuestas de tools (``ToolMessage`` o dicts con rol tool)."""
-    if isinstance(mensaje, ToolMessage):
+    if isinstance(message, ToolMessage):
         return True
-    if isinstance(mensaje, dict):
-        return mensaje.get("role") == "tool" or mensaje.get("type") == "tool"
-    return getattr(mensaje, "type", None) == "tool"
+    if isinstance(message, dict):
+        return message.get("role") == "tool" or message.get("type") == "tool"
+    return getattr(message, "type", None) == "tool"
 
 
-def _es_mensaje_usuario(mensaje: Any) -> bool:
+def _is_user_message(message: Any) -> bool:
     """Detecta mensajes del usuario (``HumanMessage`` o dicts equivalentes)."""
-    if isinstance(mensaje, HumanMessage):
+    if isinstance(message, HumanMessage):
         return True
-    if isinstance(mensaje, dict):
-        return mensaje.get("role") == "user" or mensaje.get("type") == "human"
-    return getattr(mensaje, "type", None) == "human"
+    if isinstance(message, dict):
+        return message.get("role") == "user" or message.get("type") == "human"
+    return getattr(message, "type", None) == "human"
 
 
-def _parsear_json_tool(mensaje: Any) -> dict[str, Any] | None:
-    if not _es_respuesta_de_tool(mensaje):
+def _parse_tool_json(message: Any) -> dict[str, Any] | None:
+    """Parsea el JSON compacto devuelto por una tool; devuelve ``None`` si no aplica."""
+    if not _is_tool_message(message):
         return None
-    contenido = _contenido_de(mensaje)
-    if not isinstance(contenido, str) or not contenido.lstrip().startswith("{"):
+    content = _get_message_content(message)
+    if not isinstance(content, str) or not content.lstrip().startswith("{"):
         return None
     try:
-        datos = json.loads(contenido)
+        data = json.loads(content)
     except (TypeError, json.JSONDecodeError):
         return None
-    return datos if isinstance(datos, dict) else None
+    return data if isinstance(data, dict) else None
 
 
-def extraer_mapa(mensajes: Iterable[Any]) -> str | None:
+def extract_map_path(messages: Iterable[Any]) -> str | None:
     """Busca el último mapa generado por una tool en los mensajes.
 
     Las tools de ruta devuelven JSON compacto con ``ok`` y ``mapa``. No se
     interpreta la prosa del LLM: se leen solo las respuestas de las tools.
     """
-    for mensaje in reversed(list(mensajes or [])):
-        datos = _parsear_json_tool(mensaje)
-        if not datos:
+    for message in reversed(list(messages or [])):
+        data = _parse_tool_json(message)
+        if not data:
             continue
-        mapa = datos.get("mapa")
-        if datos.get("ok") is True and isinstance(mapa, str) and mapa:
-            return mapa
+        map_path = data.get("mapa")
+        if data.get("ok") is True and isinstance(map_path, str) and map_path:
+            return map_path
     return None
 
 
-def extraer_mapa_turno(mensajes: Iterable[Any]) -> str | None:
+def extract_turn_map_path(messages: Iterable[Any]) -> str | None:
     """Busca un mapa generado por una tool únicamente en el último turno."""
-    return extraer_mapa(_mensajes_del_turno(mensajes))
+    return extract_map_path(_get_turn_messages(messages))
 
 
-def _mensajes_del_turno(mensajes: Iterable[Any]) -> list[Any]:
+def _get_turn_messages(messages: Iterable[Any]) -> list[Any]:
     """Devuelve los mensajes posteriores al último mensaje del usuario."""
-    lista = list(mensajes or [])
-    for indice in range(len(lista) - 1, -1, -1):
-        if _es_mensaje_usuario(lista[indice]):
-            return lista[indice + 1 :]
-    return lista
+    message_list = list(messages or [])
+    for index in range(len(message_list) - 1, -1, -1):
+        if _is_user_message(message_list[index]):
+            return message_list[index + 1 :]
+    return message_list
 
 
-def _evento_de_tool(datos: dict[str, Any]) -> dict[str, Any] | None:
+def _build_tool_event(data: dict[str, Any]) -> dict[str, Any] | None:
     """Normaliza la respuesta JSON de una tool en una tarjeta estructurada."""
-    tool = datos.get("tool")
-    ok = datos.get("ok")
+    tool_name = data.get("tool")
+    ok = data.get("ok")
 
-    if tool == "ruta_evacuacion":
+    if tool_name == "ruta_evacuacion":
         if ok is True:
             return {
-                "tipo": "ruta_evacuacion",
-                "origen": datos.get("origen") or {},
-                "destino": datos.get("destino") or {},
-                "modo": datos.get("modo", "pie"),
-                "movilidad_reducida": bool(datos.get("movilidad_reducida")),
-                "distancia_km": datos.get("distancia_km"),
-                "tiempo_min": datos.get("tiempo_min"),
-                "velocidad_kmh": datos.get("velocidad_kmh"),
-                "cumple_limite_30_min": datos.get("cumple_limite_30_min"),
-                "requiere_vehiculo_brigada": bool(
-                    datos.get("requiere_vehiculo_brigada")
+                "type": "evacuation_route",
+                "origin": data.get("origen") or {},
+                "destination": data.get("destino") or {},
+                "mode": data.get("modo", "pie"),
+                "reduced_mobility": bool(data.get("movilidad_reducida")),
+                "distance_km": data.get("distancia_km"),
+                "time_min": data.get("tiempo_min"),
+                "speed_kmh": data.get("velocidad_kmh"),
+                "within_30_min_limit": data.get("cumple_limite_30_min"),
+                "requires_brigade_vehicle": bool(
+                    data.get("requiere_vehiculo_brigada")
                 ),
-                "salida_zona": datos.get("salida_zona"),
-                "comparacion": datos.get("comparacion") or {},
-                "mapa": datos.get("mapa"),
+                "zone_exit": data.get("salida_zona"),
+                "comparison": data.get("comparacion") or {},
+                "map_path": data.get("mapa"),
             }
-        if datos.get("error") == "desambiguacion" and datos.get("candidatos"):
+        if data.get("error") == "desambiguacion" and data.get("candidatos"):
             return {
-                "tipo": "desambiguacion_ubicacion",
-                "mensaje": datos.get("mensaje", ""),
-                "candidatos": list(datos.get("candidatos") or []),
+                "type": "location_disambiguation",
+                "message": data.get("mensaje", ""),
+                "candidates": list(data.get("candidatos") or []),
             }
         if ok is False:
             return {
-                "tipo": "alerta_tool",
-                "tool": tool,
-                "error": datos.get("error", "error"),
-                "mensaje": datos.get("mensaje", ""),
+                "type": "tool_alert",
+                "tool": tool_name,
+                "error": data.get("error", "error"),
+                "message": data.get("mensaje", ""),
             }
 
-    elif tool == "ruta_brigada":
+    elif tool_name == "ruta_brigada":
         if ok is True:
             return {
-                "tipo": "ruta_brigada",
-                "vehiculo": datos.get("vehiculo", ""),
-                "capacidad": datos.get("capacidad"),
-                "base": datos.get("base") or {},
-                "personas": datos.get("personas", 0),
-                "sillas_ruedas": datos.get("sillas_ruedas", 0),
-                "carga_equivalente": datos.get("carga_equivalente", 0),
-                "viajes": list(datos.get("viajes") or []),
-                "total": datos.get("total") or {},
-                "mapa": datos.get("mapa"),
+                "type": "brigade_route",
+                "vehicle": data.get("vehiculo", ""),
+                "capacity": data.get("capacidad"),
+                "base": data.get("base") or {},
+                "people_count": data.get("personas", 0),
+                "wheelchairs_count": data.get("sillas_ruedas", 0),
+                "equivalent_load": data.get("carga_equivalente", 0),
+                "trips": list(data.get("viajes") or []),
+                "total": data.get("total") or {},
+                "map_path": data.get("mapa"),
             }
         if ok is False:
             return {
-                "tipo": "alerta_tool",
-                "tool": tool,
-                "error": datos.get("error", "error"),
-                "mensaje": datos.get("mensaje", ""),
-                "detalles": list(datos.get("detalles") or []),
+                "type": "tool_alert",
+                "tool": tool_name,
+                "error": data.get("error", "error"),
+                "message": data.get("mensaje", ""),
+                "details": list(data.get("detalles") or []),
             }
 
-    elif tool == "buscar_lugar":
+    elif tool_name == "buscar_lugar":
         if ok is True:
-            candidatos = list(datos.get("candidatos") or [])
-            if datos.get("necesita_desambiguacion") and candidatos:
+            candidates = list(data.get("candidatos") or [])
+            if data.get("necesita_desambiguacion") and candidates:
                 return {
-                    "tipo": "desambiguacion_lugar",
-                    "consulta": datos.get("consulta", ""),
-                    "mensaje": datos.get("mensaje", ""),
-                    "candidatos": candidatos,
+                    "type": "place_disambiguation",
+                    "query": data.get("consulta", ""),
+                    "message": data.get("mensaje", ""),
+                    "candidates": candidates,
                 }
-            lugar = datos.get("lugar")
-            if isinstance(lugar, dict) and lugar:
+            place = data.get("lugar")
+            if isinstance(place, dict) and place:
                 return {
-                    "tipo": "punto_encuentro",
-                    "lugar": lugar,
-                    "candidatos": candidatos[1:4],
+                    "type": "meeting_point",
+                    "place": place,
+                    "candidates": candidates[1:4],
                 }
         elif ok is False:
             return {
-                "tipo": "alerta_tool",
-                "tool": tool,
-                "error": datos.get("error", "error"),
-                "mensaje": datos.get("mensaje", ""),
+                "type": "tool_alert",
+                "tool": tool_name,
+                "error": data.get("error", "error"),
+                "message": data.get("mensaje", ""),
             }
 
-    elif tool == "leer_lista_brigada":
+    elif tool_name == "leer_lista_brigada":
         if ok is True:
             return {
-                "tipo": "lista_brigada",
-                "estado": datos.get("estado", "ok"),
-                "legibilidad": datos.get("legibilidad", "legible"),
-                "vehiculo": datos.get("vehiculo"),
-                "base": datos.get("base"),
-                "filas_detectadas": datos.get("filas_detectadas", 0),
-                "personas_en_filas_detectadas": datos.get(
-                    "personas_en_filas_detectadas"
-                ),
-                "sillas_ruedas_en_filas_detectadas": datos.get(
+                "type": "brigade_list",
+                "status": data.get("estado", "ok"),
+                "legibility": data.get("legibilidad", "legible"),
+                "vehicle": data.get("vehiculo"),
+                "base": data.get("base"),
+                "detected_rows": data.get("filas_detectadas", 0),
+                "detected_people": data.get("personas_en_filas_detectadas"),
+                "detected_wheelchairs": data.get(
                     "sillas_ruedas_en_filas_detectadas"
                 ),
-                "registros": list(datos.get("registros") or []),
-                "faltantes": list(datos.get("faltantes") or []),
-                "requiere_revision": bool(datos.get("requiere_revision")),
-                "mensaje": datos.get("mensaje", ""),
+                "records": list(data.get("registros") or []),
+                "missing": list(data.get("faltantes") or []),
+                "requires_review": bool(data.get("requiere_revision")),
+                "message": data.get("mensaje", ""),
             }
         if ok is False:
             return {
-                "tipo": "alerta_tool",
-                "tool": tool,
-                "error": datos.get("error", "error"),
-                "mensaje": datos.get("mensaje", ""),
+                "type": "tool_alert",
+                "tool": tool_name,
+                "error": data.get("error", "error"),
+                "message": data.get("mensaje", ""),
             }
 
-    elif tool == "registrar_evacuado":
+    elif tool_name == "registrar_evacuado":
         if ok is True:
             return {
-                "tipo": "registro_confirmado",
-                "registro": datos.get("registro") or {},
-                "destino": datos.get("destino") or {},
-                "archivo": datos.get("archivo", "registro_evacuados.txt"),
+                "type": "registration_confirmed",
+                "record": data.get("registro") or {},
+                "destination": data.get("destino") or {},
+                "file_path": data.get("archivo", "registro_evacuados.txt"),
             }
         if ok is False:
-            error = datos.get("error", "error")
-            if error == "campos_faltantes":
+            error_code = data.get("error", "error")
+            if error_code == "campos_faltantes":
                 return {
-                    "tipo": "registro_faltantes",
-                    "faltan": list(datos.get("faltan") or []),
-                    "mensaje": datos.get("mensaje", ""),
+                    "type": "registration_missing",
+                    "missing": list(data.get("faltan") or []),
+                    "message": data.get("mensaje", ""),
                 }
-            if error == "destino_ambiguo" and datos.get("candidatos"):
+            if error_code == "destino_ambiguo" and data.get("candidatos"):
                 return {
-                    "tipo": "desambiguacion_lugar",
-                    "consulta": "",
-                    "mensaje": datos.get("mensaje", ""),
-                    "candidatos": list(datos.get("candidatos") or []),
+                    "type": "place_disambiguation",
+                    "query": "",
+                    "message": data.get("mensaje", ""),
+                    "candidates": list(data.get("candidatos") or []),
                 }
             return {
-                "tipo": "alerta_tool",
-                "tool": tool,
-                "error": error,
-                "mensaje": datos.get("mensaje", ""),
-                "destino": datos.get("destino"),
+                "type": "tool_alert",
+                "tool": tool_name,
+                "error": error_code,
+                "message": data.get("mensaje", ""),
+                "destination": data.get("destino"),
             }
 
-    elif tool == "consultar_normativa":
+    elif tool_name == "consultar_normativa":
         if ok is True:
-            fragmentos = list(datos.get("fragmentos") or [])
-            citas: list[dict[str, Any]] = []
-            vistas: set[str] = set()
-            for frag in fragmentos:
-                cita = str(frag.get("cita") or "").strip()
-                if not cita or cita in vistas:
+            chunks = list(data.get("fragmentos") or [])
+            citations: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for chunk in chunks:
+                citation = str(chunk.get("cita") or "").strip()
+                if not citation or citation in seen:
                     continue
-                vistas.add(cita)
-                citas.append(
+                seen.add(citation)
+                citations.append(
                     {
-                        "documento": frag.get("documento", ""),
-                        "seccion": frag.get("seccion", ""),
-                        "titulo": frag.get("titulo", ""),
-                        "cita": cita,
-                        "similitud": frag.get("similitud"),
+                        "document": chunk.get("documento", ""),
+                        "section": chunk.get("seccion", ""),
+                        "title": chunk.get("titulo", ""),
+                        "citation": citation,
+                        "similarity": chunk.get("similitud"),
                     }
                 )
-            if citas:
-                return {"tipo": "citas_normativa", "citas": citas}
-        elif ok is False and datos.get("error") == "sin_contexto":
+            if citations:
+                return {"type": "regulation_citations", "citations": citations}
+        elif ok is False and data.get("error") == "sin_contexto":
             return {
-                "tipo": "sin_informacion",
-                "mensaje": datos.get("mensaje", ""),
+                "type": "no_information",
+                "message": data.get("mensaje", ""),
             }
         elif ok is False:
             return {
-                "tipo": "alerta_tool",
-                "tool": tool,
-                "error": datos.get("error", "error"),
-                "mensaje": datos.get("mensaje", ""),
+                "type": "tool_alert",
+                "tool": tool_name,
+                "error": data.get("error", "error"),
+                "message": data.get("mensaje", ""),
             }
 
     return None
 
 
-def extraer_eventos_turno(mensajes: Iterable[Any]) -> list[dict[str, Any]]:
+def extract_turn_events(messages: Iterable[Any]) -> list[dict[str, Any]]:
     """Extrae tarjetas estructuradas de las tools ejecutadas en el último turno."""
-    eventos: list[dict[str, Any]] = []
-    for mensaje in _mensajes_del_turno(mensajes):
-        datos = _parsear_json_tool(mensaje)
-        if not datos:
+    events: list[dict[str, Any]] = []
+    for message in _get_turn_messages(messages):
+        data = _parse_tool_json(message)
+        if not data:
             continue
-        evento = _evento_de_tool(datos)
-        if evento is not None:
-            eventos.append(evento)
-    return eventos
+        event = _build_tool_event(data)
+        if event is not None:
+            events.append(event)
+    return events
 
 
-def resumen_cupos_seguro(registro: Any) -> dict[str, Any] | None:
+def get_safe_capacity_summary(registry: Any) -> dict[str, Any] | None:
     """Resume los cupos activos de puntos seguros sin fallar ante mocks."""
-    if registro is None or not hasattr(registro, "candidatos"):
+    if registry is None or not hasattr(registry, "candidates"):
         return None
     try:
-        puntos = list(registro.candidatos(requerir_cupo=False))
+        points = list(registry.candidates(require_capacity=False))
     except Exception:
         return None
-    if not puntos:
+    if not points:
         return None
-    cupo_total = sum(int(getattr(p, "cupo", 0) or 0) for p in puntos)
-    capacidad_total = sum(int(getattr(p, "capacidad", 0) or 0) for p in puntos)
+    available_total = sum(int(getattr(p, "available", 0) or 0) for p in points)
+    total_capacity = sum(int(getattr(p, "capacity", 0) or 0) for p in points)
     return {
-        "puntos_activos": len(puntos),
-        "cupo_total": cupo_total,
-        "capacidad_total": capacidad_total,
-        "puntos": [
+        "active_points": len(points),
+        "available_capacity": available_total,
+        "total_capacity": total_capacity,
+        "points": [
             {
                 "id": p.id,
-                "nombre": p.nombre,
-                "cupo": int(getattr(p, "cupo", 0) or 0),
-                "capacidad": int(getattr(p, "capacidad", 0) or 0),
+                "name": p.name,
+                "available": int(getattr(p, "available", 0) or 0),
+                "capacity": int(getattr(p, "capacity", 0) or 0),
             }
-            for p in puntos
+            for p in points
         ],
     }
 
@@ -373,23 +373,23 @@ def resumen_cupos_seguro(registro: Any) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------
 # Archivos
 # ---------------------------------------------------------------------------
-def _nombre_seguro(nombre: str) -> str:
+def _sanitize_filename(filename: str) -> str:
     """Normaliza el nombre de una imagen y rechaza extensiones no permitidas."""
-    archivo = Path((nombre or "").strip())
-    sufijo = archivo.suffix.lower()
-    if sufijo not in TIPOS_IMAGEN:
-        permitidos = ", ".join(sorted(TIPOS_IMAGEN))
-        raise ValueError(f"Formato no permitido. Usa uno de: {permitidos}.")
-    tallo = re.sub(r"[^A-Za-z0-9._-]+", "_", archivo.stem).strip("._")
-    return f"{tallo or 'lista'}{sufijo}"
+    file_path = Path((filename or "").strip())
+    suffix = file_path.suffix.lower()
+    if suffix not in ALLOWED_IMAGE_TYPES:
+        allowed = ", ".join(sorted(ALLOWED_IMAGE_TYPES))
+        raise ValueError(f"Formato no permitido. Usa uno de: {allowed}.")
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", file_path.stem).strip("._")
+    return f"{stem or 'lista'}{suffix}"
 
 
-def guardar_imagen_subida(
-    nombre: str,
-    contenido: bytes,
+def save_uploaded_image(
+    filename: str,
+    content: bytes,
     thread_id: str,
     *,
-    carpeta: Path | str | None = None,
+    folder: Path | str | None = None,
 ) -> Path:
     """Guarda una imagen subida en ``imagenes/uploads/`` y devuelve su ruta.
 
@@ -397,61 +397,63 @@ def guardar_imagen_subida(
     sesiones. La tool multimodal solo recibe el nombre del archivo, nunca una
     ruta arbitraria.
     """
-    if not contenido:
+    if not content:
         raise ValueError("La imagen está vacía.")
-    destino = Path(carpeta) if carpeta is not None else CARPETA_UPLOADS
-    destino.mkdir(parents=True, exist_ok=True)
-    prefijo = re.sub(r"[^A-Za-z0-9_-]+", "_", (thread_id or "sesion").strip())
-    archivo = destino / f"{prefijo[:32]}_{_nombre_seguro(nombre)}"
-    archivo.write_bytes(contenido)
-    return archivo
+    target_dir = Path(folder) if folder is not None else UPLOADS_DIR_PATH
+    target_dir.mkdir(parents=True, exist_ok=True)
+    prefix = re.sub(r"[^A-Za-z0-9_-]+", "_", (thread_id or "sesion").strip())
+    target_file = target_dir / f"{prefix[:32]}_{_sanitize_filename(filename)}"
+    target_file.write_bytes(content)
+    return target_file
 
 
-def leer_imagen_bytes(
-    nombre: str,
+def read_image_bytes(
+    filename: str,
     *,
-    carpetas: Iterable[Path] | None = None,
+    folders: Iterable[Path] | None = None,
 ) -> bytes | None:
     """Lee una imagen guardada en ``imagenes/uploads/`` o ``imagenes/``."""
-    limpio = Path((nombre or "").strip()).name
-    if not limpio or limpio != (nombre or "").strip():
+    clean_name = Path((filename or "").strip()).name
+    if not clean_name or clean_name != (filename or "").strip():
         return None
-    if Path(limpio).suffix.lower() not in TIPOS_IMAGEN:
+    if Path(clean_name).suffix.lower() not in ALLOWED_IMAGE_TYPES:
         return None
-    origenes = tuple(carpetas) if carpetas is not None else (CARPETA_UPLOADS, CARPETA_IMAGENES)
-    for carpeta in origenes:
-        raiz = Path(carpeta).resolve()
-        candidato = (raiz / limpio).resolve()
-        if candidato.parent == raiz and candidato.is_file():
+    source_dirs = (
+        tuple(folders) if folders is not None else (UPLOADS_DIR_PATH, IMAGES_DIR_PATH)
+    )
+    for folder in source_dirs:
+        root_dir = Path(folder).resolve()
+        candidate = (root_dir / clean_name).resolve()
+        if candidate.parent == root_dir and candidate.is_file():
             try:
-                return candidato.read_bytes()
+                return candidate.read_bytes()
             except OSError:
                 return None
     return None
 
 
-def leer_mapa_html(ruta: str | Path, *, base: Path | str | None = None) -> str:
+def read_map_html(map_path: str | Path, *, base_dir: Path | str | None = None) -> str:
     """Lee un HTML generado en ``salidas/`` y evita rutas fuera del proyecto."""
-    raiz = Path(base) if base is not None else BASE_DIR
-    archivo = Path(ruta)
-    if not archivo.is_absolute():
-        archivo = raiz / archivo
-    archivo = archivo.resolve()
-    salidas = (raiz / "salidas").resolve()
-    if archivo != salidas and salidas not in archivo.parents:
+    root_dir = Path(base_dir) if base_dir is not None else BASE_DIR
+    file_path = Path(map_path)
+    if not file_path.is_absolute():
+        file_path = root_dir / file_path
+    file_path = file_path.resolve()
+    outputs_dir = (root_dir / "salidas").resolve()
+    if file_path != outputs_dir and outputs_dir not in file_path.parents:
         raise ValueError("El mapa debe estar dentro de la carpeta salidas/.")
-    return archivo.read_text(encoding="utf-8")
+    return file_path.read_text(encoding="utf-8")
 
 
 __all__ = [
-    "extraer_eventos_turno",
-    "extraer_mapa",
-    "extraer_mapa_turno",
-    "guardar_imagen_subida",
-    "leer_imagen_bytes",
-    "leer_mapa_html",
-    "ocultar_referencias_mapa",
-    "resumen_cupos_seguro",
-    "texto_de_contenido",
-    "ultima_respuesta",
+    "extract_map_path",
+    "extract_text_from_content",
+    "extract_turn_events",
+    "extract_turn_map_path",
+    "get_last_response",
+    "get_safe_capacity_summary",
+    "hide_map_references",
+    "read_image_bytes",
+    "read_map_html",
+    "save_uploaded_image",
 ]

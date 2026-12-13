@@ -14,7 +14,7 @@ import streamlit as st  # noqa: E402
 from langchain_core.messages import AIMessage, ToolMessage  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from asistente import config, orquestador  # noqa: E402
+from asistente import config, orchestrator  # noqa: E402
 from ruta_segura.core import BASE_DIR, SafePointRegistry  # noqa: E402
 
 APP = Path(__file__).resolve().parent.parent / "app.py"
@@ -33,16 +33,16 @@ def _preparar_entorno_fake(
 ) -> list[tuple[str, str]]:
     """Configura API key, orquestador y enviar_mensaje falsos para AppTest."""
     llamadas: list[tuple[str, str]] = []
-    monkeypatch.setattr(config, "obtener_api_key", lambda: "fake-key")
-    monkeypatch.setattr(orquestador, "crear_orquestador", lambda **_: object())
+    monkeypatch.setattr(config, "get_api_key", lambda: "fake-key")
+    monkeypatch.setattr(orchestrator, "create_orchestrator", lambda **_: object())
 
-    def _fake_enviar(agente: Any, texto: str, thread_id: str) -> dict[str, Any]:
-        llamadas.append((texto, thread_id))
+    def _fake_send(agent: Any, text: str, thread_id: str) -> dict[str, Any]:
+        llamadas.append((text, thread_id))
         if respuesta_fn is not None:
-            return respuesta_fn(agente, texto, thread_id)
-        return {"messages": [AIMessage(content=f"Respuesta a: {texto}")]}
+            return respuesta_fn(agent, text, thread_id)
+        return {"messages": [AIMessage(content=f"Respuesta a: {text}")]}
 
-    monkeypatch.setattr(orquestador, "enviar_mensaje", _fake_enviar)
+    monkeypatch.setattr(orchestrator, "send_message", _fake_send)
     return llamadas
 
 
@@ -89,13 +89,13 @@ def test_app_chat_muestra_respuesta_y_garantiza_aviso(
     assert not at.exception
     assert len(llamadas) == 1
     assert llamadas[0][0] == "¿Qué llevo en la mochila?"
-    mensajes = at.session_state["mensajes"]
-    assert len(mensajes) == 2
-    assert mensajes[0]["role"] == "user"
-    assert mensajes[1]["role"] == "assistant"
-    assert "Respuesta a: ¿Qué llevo en la mochila?" in mensajes[1]["content"]
-    assert "Ejercicio académico" in mensajes[1]["content"]
-    assert "ECU 911" in mensajes[1]["content"]
+    messages = at.session_state["messages"]
+    assert len(messages) == 2
+    assert messages[0]["role"] == "user"
+    assert messages[1]["role"] == "assistant"
+    assert "Respuesta a: ¿Qué llevo en la mochila?" in messages[1]["content"]
+    assert "Ejercicio académico" in messages[1]["content"]
+    assert "ECU 911" in messages[1]["content"]
 
 
 def test_app_renderiza_mapa_en_panel_lateral(
@@ -125,7 +125,7 @@ def test_app_renderiza_mapa_en_panel_lateral(
         at.chat_input[0].set_value("Evacuar desde Mercado de Conocoto").run(timeout=120)
 
         assert not at.exception
-        assert at.session_state["ultimo_mapa"] == f"salidas/{mapa_prueba.name}"
+        assert at.session_state["latest_map_path"] == f"salidas/{mapa_prueba.name}"
         assert any(s.value == "Mapa de la última ruta" for s in at.subheader)
         assert any("Mapa de prueba" in marco.proto.srcdoc for marco in at.get("iframe"))
         assert not at.get("download_button")
@@ -156,17 +156,17 @@ def test_app_nueva_conversacion_reinicia_estado(
     thread_inicial = at.session_state["thread_id"]
 
     at.chat_input[0].set_value("Primer mensaje").run(timeout=120)
-    assert len(at.session_state["mensajes"]) == 2
+    assert len(at.session_state["messages"]) == 2
 
     btn_nueva = next(b for b in at.sidebar.button if b.label == "Nueva conversación")
     btn_nueva.click().run(timeout=120)
 
     assert not at.exception
     assert at.session_state["thread_id"] != thread_inicial
-    assert at.session_state["mensajes"] == []
-    assert at.session_state["ultimo_mapa"] is None
-    assert at.session_state["imagen_adjunta"] is None
-    assert "upload_firma" not in at.session_state
+    assert at.session_state["messages"] == []
+    assert at.session_state["latest_map_path"] is None
+    assert at.session_state["attached_image"] is None
+    assert "upload_signature" not in at.session_state
     assert at.session_state["uploader_key"] == 1
 
 
@@ -177,10 +177,10 @@ def test_app_reiniciar_cupos_muestra_toast(
     reiniciado = {"ok": False}
 
     class _FakeRegistry:
-        def reiniciar_cupos(self) -> None:
+        def reset_capacities(self) -> None:
             reiniciado["ok"] = True
 
-    monkeypatch.setattr(SafePointRegistry, "instancia", classmethod(lambda cls: _FakeRegistry()))
+    monkeypatch.setattr(SafePointRegistry, "instance", classmethod(lambda cls: _FakeRegistry()))
     at = AppTest.from_file(str(APP)).run(timeout=120)
 
     btn_cupos = next(b for b in at.sidebar.button if b.label == "Reiniciar cupos")
@@ -196,7 +196,7 @@ def test_app_analizar_lista_usa_pending_prompt(
 ) -> None:
     llamadas = _preparar_entorno_fake(monkeypatch)
     at = AppTest.from_file(str(APP)).run(timeout=120)
-    at.session_state["imagen_adjunta"] = "sesion_lista_brigada_conocoto.png"
+    at.session_state["attached_image"] = "sesion_lista_brigada_conocoto.png"
     at.run(timeout=120)
 
     btn_analizar = next(
@@ -233,9 +233,9 @@ def test_app_acumula_costo_y_lo_reinicia_en_nueva_conversacion(
     at.chat_input[0].set_value("¿Qué llevo en la mochila?").run(timeout=120)
 
     assert not at.exception
-    assert at.session_state["costo_total"]["total_tokens"] == 1200
-    assert at.session_state["costo_total"]["costo_usd"] > 0
+    assert at.session_state["total_cost"]["total_tokens"] == 1200
+    assert at.session_state["total_cost"]["cost_usd"] > 0
 
     btn_nueva = next(b for b in at.sidebar.button if b.label == "Nueva conversación")
     btn_nueva.click().run(timeout=120)
-    assert at.session_state["costo_total"]["total_tokens"] == 0
+    assert at.session_state["total_cost"]["total_tokens"] == 0

@@ -11,8 +11,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from asistente import ui
 
 
-def test_ultima_respuesta_extrae_texto_de_bloques() -> None:
-    resultado = {
+def test_get_last_response_extracts_text_from_blocks() -> None:
+    result = {
         "messages": [
             AIMessage(
                 content=[
@@ -23,11 +23,11 @@ def test_ultima_respuesta_extrae_texto_de_bloques() -> None:
         ]
     }
 
-    assert ui.ultima_respuesta(resultado) == "Primera parte.\nSegunda parte."
+    assert ui.get_last_response(result) == "Primera parte.\nSegunda parte."
 
 
 @pytest.mark.parametrize(
-    "texto,esperado",
+    "text,expected",
     [
         (
             "El destino es **Parque La Moya**.\n\n"
@@ -49,14 +49,14 @@ def test_ultima_respuesta_extrae_texto_de_bloques() -> None:
         ),
     ],
 )
-def test_ocultar_referencias_mapa_conserva_el_resto_de_la_respuesta(
-    texto: str, esperado: str
+def test_hide_map_references_preserves_rest_of_response(
+    text: str, expected: str
 ) -> None:
-    assert ui.ocultar_referencias_mapa(texto) == esperado
+    assert ui.hide_map_references(text) == expected
 
 
-def test_extraer_mapa_toma_la_ultima_tool_con_ok() -> None:
-    mensajes = [
+def test_extract_map_path_picks_last_ok_tool() -> None:
+    messages = [
         ToolMessage(
             content=json.dumps({"ok": True, "mapa": "salidas/uno.html"}),
             tool_call_id="1",
@@ -68,11 +68,11 @@ def test_extraer_mapa_toma_la_ultima_tool_con_ok() -> None:
         ),
     ]
 
-    assert ui.extraer_mapa(mensajes) == "salidas/dos.html"
+    assert ui.extract_map_path(messages) == "salidas/dos.html"
 
 
-def test_extraer_mapa_ignora_errores_y_prosa() -> None:
-    mensajes = [
+def test_extract_map_path_ignores_errors_and_prose() -> None:
+    messages = [
         ToolMessage(
             content=json.dumps({"ok": False, "error": "sin_cupo"}),
             tool_call_id="1",
@@ -80,61 +80,61 @@ def test_extraer_mapa_ignora_errores_y_prosa() -> None:
         AIMessage(content='{"ok": true, "mapa": "salidas/falso.html"}'),
     ]
 
-    assert ui.extraer_mapa(mensajes) is None
+    assert ui.extract_map_path(messages) is None
 
 
-def test_guardar_imagen_subida_usa_carpeta_y_prefijo(tmp_path: Path) -> None:
-    ruta = ui.guardar_imagen_subida(
+def test_save_uploaded_image_uses_folder_and_prefix(tmp_path: Path) -> None:
+    saved_path = ui.save_uploaded_image(
         "mi lista (1).PNG",
         b"contenido",
         "ruta-segura/abc",
-        carpeta=tmp_path,
+        folder=tmp_path,
     )
 
-    assert ruta.parent == tmp_path
-    assert ruta.name.startswith("ruta-segura_abc_")
-    assert ruta.suffix == ".png"
-    assert ruta.read_bytes() == b"contenido"
+    assert saved_path.parent == tmp_path
+    assert saved_path.name.startswith("ruta-segura_abc_")
+    assert saved_path.suffix == ".png"
+    assert saved_path.read_bytes() == b"contenido"
 
 
-def test_guardar_imagen_subida_rechaza_formato(tmp_path: Path) -> None:
+def test_save_uploaded_image_rejects_invalid_extension(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
-        ui.guardar_imagen_subida("lista.txt", b"x", "hilo", carpeta=tmp_path)
+        ui.save_uploaded_image("lista.txt", b"x", "hilo", folder=tmp_path)
 
 
-def test_leer_mapa_html_solo_acepta_salidas(tmp_path: Path) -> None:
-    salidas = tmp_path / "salidas"
-    salidas.mkdir()
-    archivo = salidas / "mapa.html"
-    archivo.write_text("<html>ok</html>", encoding="utf-8")
+def test_read_map_html_only_allows_outputs_dir(tmp_path: Path) -> None:
+    outputs_dir = tmp_path / "salidas"
+    outputs_dir.mkdir()
+    map_file = outputs_dir / "mapa.html"
+    map_file.write_text("<html>ok</html>", encoding="utf-8")
 
-    assert ui.leer_mapa_html("salidas/mapa.html", base=tmp_path) == "<html>ok</html>"
-    assert ui.leer_mapa_html(archivo, base=tmp_path) == "<html>ok</html>"
+    assert ui.read_map_html("salidas/mapa.html", base_dir=tmp_path) == "<html>ok</html>"
+    assert ui.read_map_html(map_file, base_dir=tmp_path) == "<html>ok</html>"
 
     with pytest.raises(ValueError):
-        ui.leer_mapa_html("datos_mapa/mapa.html", base=tmp_path)
+        ui.read_map_html("datos_mapa/mapa.html", base_dir=tmp_path)
 
 
-def test_resumen_cupos_seguro_lee_cupo_real(tmp_path: Path) -> None:
+def test_get_safe_capacity_summary_reads_real_capacity(tmp_path: Path) -> None:
     from ruta_segura.core import SafePointRegistry
 
-    reg = SafePointRegistry(estado_path=tmp_path / "cupos.json")
-    resumen = ui.resumen_cupos_seguro(reg)
-    assert resumen is not None
-    assert resumen["puntos_activos"] == 4
-    assert resumen["cupo_total"] == resumen["capacidad_total"]
-    assert resumen["cupo_total"] > 0
+    registry = SafePointRegistry(state_path=tmp_path / "cupos.json")
+    summary = ui.get_safe_capacity_summary(registry)
+    assert summary is not None
+    assert summary["active_points"] == 4
+    assert summary["available_capacity"] == summary["total_capacity"]
+    assert summary["available_capacity"] > 0
 
-    assert reg.ocupar("PS-28", 5) is True
-    resumen2 = ui.resumen_cupos_seguro(reg)
-    assert resumen2 is not None
-    assert resumen2["cupo_total"] == resumen["cupo_total"] - 5
+    assert registry.occupy("PS-28", 5) is True
+    summary_after = ui.get_safe_capacity_summary(registry)
+    assert summary_after is not None
+    assert summary_after["available_capacity"] == summary["available_capacity"] - 5
 
 
-def test_extraer_mapa_turno_solo_inspecciona_ultimo_turno() -> None:
+def test_extract_turn_map_path_inspects_only_last_turn() -> None:
     from langchain_core.messages import HumanMessage
 
-    mensajes = [
+    messages = [
         HumanMessage(content="Evacuar"),
         ToolMessage(
             content=json.dumps({"ok": True, "mapa": "salidas/uno.html"}),
@@ -144,5 +144,5 @@ def test_extraer_mapa_turno_solo_inspecciona_ultimo_turno() -> None:
         HumanMessage(content="¿Qué llevo en la mochila?"),
         AIMessage(content="Agua, linterna..."),
     ]
-    assert ui.extraer_mapa(mensajes) == "salidas/uno.html"
-    assert ui.extraer_mapa_turno(mensajes) is None
+    assert ui.extract_map_path(messages) == "salidas/uno.html"
+    assert ui.extract_turn_map_path(messages) is None

@@ -16,28 +16,29 @@ from typing import Any, Iterator, Sequence
 from urllib.parse import urlparse
 
 from .config import (
-    phoenix_api_key,
-    phoenix_endpoint,
-    phoenix_habilitado,
-    phoenix_project,
+    get_phoenix_api_key,
+    get_phoenix_endpoint,
+    get_phoenix_project,
+    is_phoenix_enabled,
 )
 
 LOGGER = logging.getLogger(__name__)
 
 _LOCK = threading.Lock()
-_INICIALIZADO = False
-_ACTIVO = False
-_AVISO_EMITIDO = False
+_INITIALIZED = False
+_ACTIVE = False
+_WARNING_EMITTED = False
 
 
-def _advertir_una_vez(mensaje: str, *args: Any) -> None:
-    global _AVISO_EMITIDO
-    if not _AVISO_EMITIDO:
-        _AVISO_EMITIDO = True
-        LOGGER.warning(mensaje, *args)
+def _warn_once(message: str, *args: Any) -> None:
+    """Emite una advertencia de log una única vez por proceso."""
+    global _WARNING_EMITTED
+    if not _WARNING_EMITTED:
+        _WARNING_EMITTED = True
+        LOGGER.warning(message, *args)
 
 
-def normalizar_endpoint_otlp(endpoint: str) -> tuple[str, str]:
+def normalize_otlp_endpoint(endpoint: str) -> tuple[str, str]:
     """Determina endpoint OTLP y protocolo (``http/protobuf`` o ``grpc``).
 
     Phoenix expone UI + OTLP HTTP en ``:6006/v1/traces`` y OTLP gRPC en
@@ -45,19 +46,19 @@ def normalizar_endpoint_otlp(endpoint: str) -> tuple[str, str]:
     ``phoenix.otel.register`` inferiría gRPC sobre el puerto 6006; aquí lo
     normalizamos a ``/v1/traces`` con ``http/protobuf``.
     """
-    limpio = (endpoint or "").strip().rstrip("/")
-    parsed = urlparse(limpio)
-    puerto = parsed.port
-    ruta = parsed.path or ""
+    clean = (endpoint or "").strip().rstrip("/")
+    parsed = urlparse(clean)
+    port = parsed.port
+    path = parsed.path or ""
 
-    if puerto == 4317:
-        return limpio, "grpc"
-    if not ruta or ruta == "/":
-        return f"{limpio}/v1/traces", "http/protobuf"
-    return limpio, "http/protobuf"
+    if port == 4317:
+        return clean, "grpc"
+    if not path or path == "/":
+        return f"{clean}/v1/traces", "http/protobuf"
+    return clean, "http/protobuf"
 
 
-def iniciar_phoenix(*, forzar: bool = False) -> bool:
+def init_phoenix(*, force: bool = False) -> bool:
     """Inicializa la instrumentación OTel/OpenInference de forma idempotente.
 
     Debe llamarse antes de importar o crear el orquestador para que
@@ -67,38 +68,38 @@ def iniciar_phoenix(*, forzar: bool = False) -> bool:
         ``True`` si Phoenix quedó activo; ``False`` si está desactivado o no
         disponible.
     """
-    global _INICIALIZADO, _ACTIVO
+    global _INITIALIZED, _ACTIVE
 
     with _LOCK:
-        if _INICIALIZADO and not forzar:
-            return _ACTIVO
+        if _INITIALIZED and not force:
+            return _ACTIVE
 
-        if not phoenix_habilitado():
-            _INICIALIZADO = True
-            _ACTIVO = False
+        if not is_phoenix_enabled():
+            _INITIALIZED = True
+            _ACTIVE = False
             return False
 
         try:
             from phoenix.otel import register
         except ImportError as exc:
-            _INICIALIZADO = True
-            _ACTIVO = False
-            _advertir_una_vez(
+            _INITIALIZED = True
+            _ACTIVE = False
+            _warn_once(
                 "PHOENIX_ENABLED está activo pero faltan dependencias de "
                 "observabilidad (%s). Instala requirements-observabilidad.txt.",
                 exc,
             )
             return False
 
-        endpoint_base = phoenix_endpoint()
-        endpoint_otlp, protocolo = normalizar_endpoint_otlp(endpoint_base)
-        proyecto = phoenix_project()
-        api_key = phoenix_api_key()
+        base_endpoint = get_phoenix_endpoint()
+        otlp_endpoint, protocol = normalize_otlp_endpoint(base_endpoint)
+        project = get_phoenix_project()
+        api_key = get_phoenix_api_key()
 
         kwargs: dict[str, Any] = {
-            "project_name": proyecto,
-            "endpoint": endpoint_otlp,
-            "protocol": protocolo,
+            "project_name": project,
+            "endpoint": otlp_endpoint,
+            "protocol": protocol,
             "auto_instrument": True,
             "verbose": False,
         }
@@ -108,70 +109,70 @@ def iniciar_phoenix(*, forzar: bool = False) -> bool:
         try:
             register(**kwargs)
         except Exception as exc:
-            _INICIALIZADO = True
-            _ACTIVO = False
-            _advertir_una_vez(
+            _INITIALIZED = True
+            _ACTIVE = False
+            _warn_once(
                 "No se pudo inicializar telemetría de Phoenix (%s): %s. "
                 "El asistente continuará sin trazas.",
-                endpoint_otlp,
+                otlp_endpoint,
                 exc,
             )
             return False
 
-        _INICIALIZADO = True
-        _ACTIVO = True
+        _INITIALIZED = True
+        _ACTIVE = True
         return True
 
 
-def phoenix_activo() -> bool:
+def is_phoenix_active() -> bool:
     """Indica si la telemetría de Phoenix se inicializó correctamente."""
-    return _ACTIVO
+    return _ACTIVE
 
 
-def nuevo_turno_id() -> str:
+def new_turn_id() -> str:
     """Genera un identificador corto para correlacionar un turno en Phoenix."""
-    return f"turno-{uuid.uuid4().hex[:10]}"
+    return f"turn-{uuid.uuid4().hex[:10]}"
 
 
-def reiniciar_estado_telemetria() -> None:
+def reset_telemetry_state() -> None:
     """Reinicia el estado interno de inicialización (uso exclusivo en tests)."""
-    global _INICIALIZADO, _ACTIVO, _AVISO_EMITIDO
+    global _INITIALIZED, _ACTIVE, _WARNING_EMITTED
     with _LOCK:
-        _INICIALIZADO = False
-        _ACTIVO = False
-        _AVISO_EMITIDO = False
+        _INITIALIZED = False
+        _ACTIVE = False
+        _WARNING_EMITTED = False
 
 
 @contextmanager
-def contexto_traza(
+def trace_context(
     thread_id: str,
-    turno_id: str | None = None,
+    turn_id: str | None = None,
     *,
     metadata: dict[str, Any] | None = None,
     tags: Sequence[str] | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """Asocia ``session_id`` (``thread_id``), ``turno_id`` y tags al turno.
+    """Asocia ``session_id`` (``thread_id``), ``turn_id`` y tags al turno.
 
     Es un no-op seguro cuando Phoenix está apagado o faltan los paquetes de
     OpenInference. Devuelve el diccionario de contexto efectivo.
     """
-    tid = turno_id or nuevo_turno_id()
-    meta: dict[str, Any] = {"turno_id": tid}
+    tid = turn_id or new_turn_id()
+    meta: dict[str, Any] = {"turn_id": tid}
     if metadata:
-        for clave, valor in metadata.items():
-            if valor is not None:
-                meta[str(clave)] = valor
-    lista_tags = [str(t) for t in (tags or ()) if str(t).strip()]
-    resumen = {
-        "activo": _ACTIVO,
+        for key, value in metadata.items():
+            if value is not None:
+                meta[str(key)] = value
+    tag_list = [str(tag) for tag in (tags or ()) if str(tag).strip()]
+    summary = {
+        "active": _ACTIVE,
         "thread_id": thread_id,
-        "turno_id": tid,
+        "turn_id": tid,
         "metadata": meta,
-        "tags": lista_tags,
+        "tags": tag_list,
     }
 
-    if not _ACTIVO:
-        yield resumen
+    if not _ACTIVE:
+        yield summary
         return
 
     try:
@@ -181,17 +182,17 @@ def contexto_traza(
             using_tags,
         )
     except ImportError:
-        yield resumen
+        yield summary
         return
 
     with ExitStack() as stack:
         try:
             stack.enter_context(using_session(thread_id))
             stack.enter_context(using_metadata(meta))
-            if lista_tags:
-                stack.enter_context(using_tags(lista_tags))
+            if tag_list:
+                stack.enter_context(using_tags(tag_list))
         except Exception as exc:
-            _advertir_una_vez(
+            _warn_once(
                 "No se pudo adjuntar contexto OpenInference al turno: %s", exc
             )
         try:
@@ -199,22 +200,22 @@ def contexto_traza(
 
             tracer = trace.get_tracer("ruta_segura")
             span = stack.enter_context(
-                tracer.start_as_current_span("ruta_segura.turno")
+                tracer.start_as_current_span("ruta_segura.turn")
             )
             span.set_attribute("openinference.span.kind", "CHAIN")
             span.set_attribute("session.id", thread_id)
-            span.set_attribute("ruta_segura.turno_id", tid)
-            for clave, valor in meta.items():
-                if isinstance(valor, (bool, int, float, str)):
-                    span.set_attribute(f"ruta_segura.{clave}", valor)
+            span.set_attribute("ruta_segura.turn_id", tid)
+            for key, value in meta.items():
+                if isinstance(value, (bool, int, float, str)):
+                    span.set_attribute(f"ruta_segura.{key}", value)
         except Exception:
             pass
-        yield resumen
+        yield summary
 
 
-def registrar_metadata_span(atributos: dict[str, Any]) -> None:
+def record_span_metadata(attributes: dict[str, Any]) -> None:
     """Registra atributos escalares en el span OTel activo (no-op si no hay)."""
-    if not _ACTIVO or not atributos:
+    if not _ACTIVE or not attributes:
         return
     try:
         from opentelemetry import trace
@@ -225,23 +226,23 @@ def registrar_metadata_span(atributos: dict[str, Any]) -> None:
         span = trace.get_current_span()
         if span is None or not span.is_recording():
             return
-        for clave, valor in atributos.items():
-            if valor is None:
+        for key, value in attributes.items():
+            if value is None:
                 continue
-            if isinstance(valor, (bool, int, float, str)):
-                span.set_attribute(str(clave), valor)
+            if isinstance(value, (bool, int, float, str)):
+                span.set_attribute(str(key), value)
             else:
-                span.set_attribute(str(clave), str(valor))
+                span.set_attribute(str(key), str(value))
     except Exception:
         return
 
 
 __all__ = [
-    "contexto_traza",
-    "iniciar_phoenix",
-    "normalizar_endpoint_otlp",
-    "nuevo_turno_id",
-    "phoenix_activo",
-    "registrar_metadata_span",
-    "reiniciar_estado_telemetria",
+    "init_phoenix",
+    "is_phoenix_active",
+    "new_turn_id",
+    "normalize_otlp_endpoint",
+    "record_span_metadata",
+    "reset_telemetry_state",
+    "trace_context",
 ]

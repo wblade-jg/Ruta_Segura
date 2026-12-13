@@ -19,7 +19,7 @@ from . import core as config
 from .core import GraphAccess, SafePoint, TripPlan
 from .graph import path_coords
 
-PALETA_VIAJES = [
+TRIP_PALETTE = [
     "#1d4ed8",
     "#0891b2",
     "#7c3aed",
@@ -31,22 +31,24 @@ PALETA_VIAJES = [
 ]
 
 
-def _fmt_km(metros: float) -> str:
-    return f"{metros / 1000.0:.2f} km"
+def _format_km(meters: float) -> str:
+    """Formatea una distancia en metros como kilómetros con 2 decimales."""
+    return f"{meters / 1000.0:.2f} km"
 
 
-def slug(texto: str, max_len: int = 48) -> str:
-    texto = unicodedata.normalize("NFKD", str(texto))
-    texto = "".join(c for c in texto if not unicodedata.combining(c))
-    texto = texto.lower()
-    texto = re.sub(r"[^a-z0-9]+", "_", texto).strip("_")
-    return (texto[:max_len] or "ruta").strip("_")
+def slugify(text: str, max_len: int = 48) -> str:
+    """Normaliza un texto para usarlo como nombre de archivo seguro."""
+    cleaned = unicodedata.normalize("NFKD", str(text))
+    cleaned = "".join(c for c in cleaned if not unicodedata.combining(c))
+    cleaned = cleaned.lower()
+    cleaned = re.sub(r"[^a-z0-9]+", "_", cleaned).strip("_")
+    return (cleaned[:max_len] or "ruta").strip("_")
 
 
-def _agregar_aviso(mapa: folium.Map) -> None:
+def _add_academic_notice(map_obj: folium.Map) -> None:
     """Muestra un aviso plegable fuera del área de los controles del mapa."""
-    raiz = mapa.get_root()
-    raiz.header.add_child(folium.Element("""
+    root = map_obj.get_root()
+    root.header.add_child(folium.Element("""
         <style>
             body {
                 display: flex;
@@ -85,33 +87,35 @@ def _agregar_aviso(mapa: folium.Map) -> None:
         </style>
     """))
     # Leaflet debe actualizar el tamaño del visor al plegar el aviso.
-    raiz.html.add_child(folium.Element(
+    root.html.add_child(folium.Element(
         '<details class="rs-aviso-mapa" open '
         """ontoggle="window.dispatchEvent(new Event('resize'))">"""
         '<summary>⚠️ Aviso del simulacro</summary>'
-        f"<p>{_html.escape(config.AVISO_ACADEMICO)}</p>"
+        f"<p>{_html.escape(config.ACADEMIC_NOTICE)}</p>"
         "</details>"
     ))
 
 
-def crear_mapa(
-    centro: Optional[tuple[float, float]] = None, zoom_start: int = 14
+def create_map(
+    center: Optional[tuple[float, float]] = None, zoom_start: int = 14
 ) -> folium.Map:
-    mapa = folium.Map(
-        location=list(centro or (-0.295, -78.465)),
+    """Crea un mapa Folium centrado en el Valle de los Chillos con el aviso."""
+    map_obj = folium.Map(
+        location=list(center or (-0.295, -78.465)),
         zoom_start=zoom_start,
         tiles="OpenStreetMap",
         control_scale=True,
     )
-    _agregar_aviso(mapa)
-    return mapa
+    _add_academic_notice(map_obj)
+    return map_obj
 
 
-def agregar_zonas(mapa: folium.Map) -> None:
-    if not config.ZONAS_AMENAZA.exists():
+def add_threat_zones(map_obj: folium.Map) -> None:
+    """Dibuja las zonas de amenaza volcánica destacando Cotopaxi."""
+    if not config.THREAT_ZONES_PATH.exists():
         return
 
-    def estilo(feature: dict) -> dict:
+    def style_fn(feature: dict) -> dict:
         props = feature.get("properties", {}) or {}
         if props.get("nam") == "Cotopaxi":
             return {
@@ -128,308 +132,316 @@ def agregar_zonas(mapa: folium.Map) -> None:
         }
 
     folium.GeoJson(
-        str(config.ZONAS_AMENAZA),
+        str(config.THREAT_ZONES_PATH),
         name="Zonas de amenaza volcánica",
-        style_function=estilo,
+        style_function=style_fn,
         tooltip=folium.GeoJsonTooltip(
             fields=["nam", "taz", "nvl_az"],
             aliases=["Volcán", "Tipo de amenaza", "Nivel"],
             localize=True,
         ),
-    ).add_to(mapa)
+    ).add_to(map_obj)
 
 
-def agregar_ruta(
-    mapa: folium.Map,
+def add_route_layer(
+    map_obj: folium.Map,
     coords: Iterable[tuple[float, float]],
     *,
-    nombre: str,
+    name: str,
     color: str = "#2563eb",
     weight: int = 5,
     dash_array: Optional[str] = None,
     opacity: float = 0.9,
-    grupo: Optional[FeatureGroup] = None,
+    group: Optional[FeatureGroup] = None,
 ) -> None:
-    coords = [tuple(c) for c in coords]
-    if len(coords) < 2:
+    """Agrega una polilínea de ruta al mapa o a un grupo de capas."""
+    coord_list = [tuple(c) for c in coords]
+    if len(coord_list) < 2:
         return
-    capa = folium.PolyLine(
-        locations=coords,
+    polyline = folium.PolyLine(
+        locations=coord_list,
         color=color,
         weight=weight,
         opacity=opacity,
         dash_array=dash_array,
-        tooltip=nombre,
+        tooltip=name,
     )
-    capa.add_to(grupo if grupo is not None else mapa)
+    polyline.add_to(group if group is not None else map_obj)
 
 
-def agregar_marcador(
-    mapa: folium.Map,
+def add_marker(
+    map_obj: folium.Map,
     lat: float,
     lon: float,
-    etiqueta: str,
+    label: str,
     *,
     color: str = "#1d4ed8",
     tooltip: str = "",
     popup: str = "",
-    grupo: Optional[FeatureGroup] = None,
+    group: Optional[FeatureGroup] = None,
 ) -> None:
-    etiqueta_segura = _html.escape(str(etiqueta), quote=True)
-    color_seguro = _html.escape(str(color), quote=True)
+    """Agrega un marcador circular numerado o etiquetado al mapa."""
+    safe_label = _html.escape(str(label), quote=True)
+    safe_color = _html.escape(str(color), quote=True)
     html = (
-        f"<div style='background:{color_seguro};color:white;border:2px solid white;"
+        f"<div style='background:{safe_color};color:white;border:2px solid white;"
         "border-radius:50%;width:26px;height:26px;display:flex;align-items:center;"
         "justify-content:center;font-weight:700;font-size:12px;"
         "box-shadow:0 1px 4px rgba(0,0,0,.45)'>"
-        f"{etiqueta_segura}</div>"
+        f"{safe_label}</div>"
     )
-    marcador = folium.Marker(
+    marker = folium.Marker(
         location=[lat, lon],
-        tooltip=tooltip or etiqueta,
+        tooltip=tooltip or label,
         popup=popup or None,
         icon=folium.DivIcon(html=html, icon_size=(26, 26), icon_anchor=(13, 13)),
     )
-    marcador.add_to(grupo if grupo is not None else mapa)
+    marker.add_to(group if group is not None else map_obj)
 
 
-def ajustar_limites(
-    mapa: folium.Map, coords: Iterable[tuple[float, float]]
+def fit_map_bounds(
+    map_obj: folium.Map, coords: Iterable[tuple[float, float]]
 ) -> None:
-    coords = [tuple(c) for c in coords]
-    if not coords:
+    """Ajusta los límites del mapa para encuadrar todas las coordenadas."""
+    coord_list = [tuple(c) for c in coords]
+    if not coord_list:
         return
-    lats = [c[0] for c in coords]
-    lons = [c[1] for c in coords]
-    margen = 0.006
-    mapa.fit_bounds(
+    lats = [c[0] for c in coord_list]
+    lons = [c[1] for c in coord_list]
+    margin = 0.006
+    map_obj.fit_bounds(
         [
-            [min(lats) - margen, min(lons) - margen],
-            [max(lats) + margen, max(lons) + margen],
+            [min(lats) - margin, min(lons) - margin],
+            [max(lats) + margin, max(lons) + margin],
         ]
     )
 
 
-def guardar_mapa(mapa: folium.Map, nombre: str) -> Path:
-    config.asegurar_salidas()
-    if not nombre.endswith(".html"):
-        nombre = f"{nombre}.html"
-    ruta = config.SALIDAS / nombre
-    mapa.save(str(ruta))
-    return ruta
+def save_map(map_obj: folium.Map, filename: str) -> Path:
+    """Guarda el mapa HTML en la carpeta de salidas."""
+    config.ensure_outputs_dir()
+    if not filename.endswith(".html"):
+        filename = f"{filename}.html"
+    output_path = config.OUTPUTS_DIR / filename
+    map_obj.save(str(output_path))
+    return output_path
 
 
-def nombre_archivo(prefijo: str, etiqueta: str) -> str:
-    return f"{prefijo}_{slug(etiqueta)}.html"
+def build_map_filename(prefix: str, label: str) -> str:
+    """Genera el nombre de archivo HTML para un mapa de ruta."""
+    return f"{prefix}_{slugify(label)}.html"
 
 
-def ruta_relativa(ruta: Path | str) -> str:
-    ruta = Path(ruta)
+def to_relative_path(path: Path | str) -> str:
+    """Convierte una ruta de salida a relativa respecto a ``BASE_DIR``."""
+    target = Path(path)
     try:
-        return str(ruta.relative_to(config.BASE_DIR))
+        return str(target.relative_to(config.BASE_DIR))
     except ValueError:
-        return str(ruta)
+        return str(target)
 
 
 # ---------------------------------------------------------------------------
 # Mapas de las tools
 # ---------------------------------------------------------------------------
-def dibujar_evacuacion(
+def draw_evacuation_map(
     *,
-    nombre_origen: str,
+    origin_name: str,
     lat: float,
     lon: float,
-    fuente: str,
-    dentro_amenaza: bool,
-    destino: SafePoint,
-    cupo_restante: int,
-    coords_segura: list[tuple[float, float]],
-    coords_completo: list[tuple[float, float]],
-    acceso: GraphAccess,
-    coords_salida: list[tuple[float, float]],
+    source: str,
+    within_threat: bool,
+    destination: SafePoint,
+    remaining_capacity: int,
+    safe_coords: list[tuple[float, float]],
+    complete_coords: list[tuple[float, float]],
+    access: GraphAccess,
+    exit_coords: list[tuple[float, float]],
 ) -> Path:
-    centro = (
-        ((lat + destino.lat) / 2.0, (lon + destino.lon) / 2.0)
-        if coords_segura
+    """Genera y guarda el mapa HTML de una ruta de evacuación individual."""
+    center = (
+        ((lat + destination.lat) / 2.0, (lon + destination.lon) / 2.0)
+        if safe_coords
         else (lat, lon)
     )
-    mapa = crear_mapa(centro=centro)
-    agregar_zonas(mapa)
-    agregar_ruta(
-        mapa,
-        coords_completo,
-        nombre="Ruta sin filtro (G_completo)",
+    map_obj = create_map(center=center)
+    add_threat_zones(map_obj)
+    add_route_layer(
+        map_obj,
+        complete_coords,
+        name="Ruta sin filtro (G_completo)",
         color="#f97316",
         weight=4,
         dash_array="8 8",
         opacity=0.85,
     )
-    agregar_ruta(
-        mapa,
-        coords_segura,
-        nombre="Ruta segura (G_seguro, sin Cotopaxi)",
+    add_route_layer(
+        map_obj,
+        safe_coords,
+        name="Ruta segura (G_seguro, sin Cotopaxi)",
         color="#16a34a",
         weight=6,
         opacity=0.95,
     )
 
     if (
-        not acceso.inside_threat
-        and acceso.snapped_node is not None
-        and acceso.snapped_node != acceso.node
+        not access.inside_threat
+        and access.snapped_node is not None
+        and access.snapped_node != access.node
     ):
-        agregar_ruta(
-            mapa,
-            [(lat, lon), (acceso.lat, acceso.lon)],
-            nombre="Enlace al nodo alcanzable más cercano",
+        add_route_layer(
+            map_obj,
+            [(lat, lon), (access.lat, access.lon)],
+            name="Enlace al nodo alcanzable más cercano",
             color="#64748b",
             weight=3,
             dash_array="3 6",
             opacity=0.8,
         )
 
-    if acceso.inside_threat and coords_salida:
-        agregar_ruta(
-            mapa,
-            coords_salida,
-            nombre="Salida de la zona de amenaza (tramo inicial)",
+    if access.inside_threat and exit_coords:
+        add_route_layer(
+            map_obj,
+            exit_coords,
+            name="Salida de la zona de amenaza (tramo inicial)",
             color="#dc2626",
             weight=6,
             opacity=0.95,
         )
-        agregar_marcador(
-            mapa,
-            acceso.lat,
-            acceso.lon,
+        add_marker(
+            map_obj,
+            access.lat,
+            access.lon,
             "S",
             color="#dc2626",
             tooltip="Salida de la zona Cotopaxi",
             popup=(
                 "Nodo de salida de la zona de amenaza.<br>"
-                f"Tramo inicial: {_fmt_km(acceso.pre_length)}"
+                f"Tramo inicial: {_format_km(access.pre_length)}"
             ),
         )
 
-    agregar_marcador(
-        mapa,
+    add_marker(
+        map_obj,
         lat,
         lon,
         "O",
         color="#1d4ed8",
         tooltip="Origen",
         popup=(
-            f"<b>{_html.escape(str(nombre_origen), quote=True)}</b><br>"
+            f"<b>{_html.escape(str(origin_name), quote=True)}</b><br>"
             f"Origen: {lat:.6f}, {lon:.6f}<br>"
-            f"Fuente: {_html.escape(str(fuente), quote=True)}<br>"
-            f"Dentro de Cotopaxi: {'sí' if dentro_amenaza else 'no'}"
+            f"Fuente: {_html.escape(str(source), quote=True)}<br>"
+            f"Dentro de Cotopaxi: {'sí' if within_threat else 'no'}"
         ),
     )
-    agregar_marcador(
-        mapa,
-        destino.lat,
-        destino.lon,
+    add_marker(
+        map_obj,
+        destination.lat,
+        destination.lon,
         "PS",
         color="#15803d",
-        tooltip=destino.nombre,
+        tooltip=destination.name,
         popup=(
-            f"<b>{_html.escape(str(destino.id), quote=True)} — "
-            f"{_html.escape(str(destino.nombre), quote=True)}</b><br>"
-            f"Cupo restante: {cupo_restante}<br>"
-            f"{_html.escape(str(destino.direccion), quote=True)}"
+            f"<b>{_html.escape(str(destination.id), quote=True)} — "
+            f"{_html.escape(str(destination.name), quote=True)}</b><br>"
+            f"Cupo restante: {remaining_capacity}<br>"
+            f"{_html.escape(str(destination.address), quote=True)}"
         ),
     )
-    ajustar_limites(mapa, coords_segura + coords_completo)
+    fit_map_bounds(map_obj, safe_coords + complete_coords)
     # LayerControl debe agregarse al final para que Folium defina primero todas las capas JS.
-    LayerControl(collapsed=False).add_to(mapa)
-    return guardar_mapa(mapa, nombre_archivo("evacuacion", str(nombre_origen)))
+    LayerControl(collapsed=False).add_to(map_obj)
+    return save_map(map_obj, build_map_filename("evacuacion", str(origin_name)))
 
 
-def dibujar_brigada(
+def draw_brigade_map(
     *,
-    vehiculo: str,
+    vehicle: str,
     base: SafePoint,
-    planes: list[TripPlan],
-    seguro,
-    completo,
-    coords_mapa: list[tuple[float, float]],
+    plans: list[TripPlan],
+    safe_graph,
+    complete_graph,
+    map_coords: list[tuple[float, float]],
 ) -> Path:
-    mapa = crear_mapa(centro=(base.lat, base.lon))
-    agregar_zonas(mapa)
-    agregar_marcador(
-        mapa,
+    """Genera y guarda el mapa HTML con todos los viajes de una brigada."""
+    map_obj = create_map(center=(base.lat, base.lon))
+    add_threat_zones(map_obj)
+    add_marker(
+        map_obj,
         base.lat,
         base.lon,
         "B",
         color="#111827",
-        tooltip=f"Base {base.id} — {base.nombre}",
-        popup=f"<b>Base de brigadas</b><br>{base.nombre}<br>{base.direccion}",
+        tooltip=f"Base {base.id} — {base.name}",
+        popup=f"<b>Base de brigadas</b><br>{base.name}<br>{base.address}",
     )
 
-    for plan in planes:
-        color = PALETA_VIAJES[(plan.numero - 1) % len(PALETA_VIAJES)]
-        grupo = FeatureGroup(name=f"Viaje {plan.numero}", show=True)
-        grupo.add_to(mapa)
+    for plan in plans:
+        color = TRIP_PALETTE[(plan.number - 1) % len(TRIP_PALETTE)]
+        group = FeatureGroup(name=f"Viaje {plan.number}", show=True)
+        group.add_to(map_obj)
 
-        for tramo in plan.rutas_por_tramo:
-            agregar_ruta(
-                mapa,
-                path_coords(seguro, tramo),
-                nombre=f"Viaje {plan.numero} — ruta segura",
+        for segment in plan.segment_routes:
+            add_route_layer(
+                map_obj,
+                path_coords(safe_graph, segment),
+                name=f"Viaje {plan.number} — ruta segura",
                 color=color,
                 weight=5,
-                grupo=grupo,
+                group=group,
             )
 
-        for parada in plan.paradas:
-            persona = parada.persona
+        for stop in plan.stops:
+            person = stop.person
             popup = (
-                f"<b>{plan.numero}.{parada.orden} "
-                f"{_html.escape(str(persona.nombre), quote=True)}</b><br>"
-                f"Condición: {_html.escape(str(persona.condicion), quote=True)}<br>"
+                f"<b>{plan.number}.{stop.order} "
+                f"{_html.escape(str(person.name), quote=True)}</b><br>"
+                f"Condición: {_html.escape(str(person.condition), quote=True)}<br>"
                 f"Dirección/referencia: "
-                f"{_html.escape(str(persona.direccion or '—'), quote=True)}"
+                f"{_html.escape(str(person.address or '—'), quote=True)}"
             )
-            if parada.access.inside_threat:
+            if stop.access.inside_threat:
                 popup += (
                     "<br><b>Dentro de la zona Cotopaxi:</b> sale por el tramo inicial."
                 )
-            agregar_marcador(
-                mapa,
-                persona.lat,
-                persona.lon,
-                f"{plan.numero}.{parada.orden}",
+            add_marker(
+                map_obj,
+                person.lat,
+                person.lon,
+                f"{plan.number}.{stop.order}",
                 color=color,
-                tooltip=persona.nombre,
+                tooltip=person.name,
                 popup=popup,
-                grupo=grupo,
+                group=group,
             )
-            if parada.access.pre_path:
-                agregar_ruta(
-                    mapa,
-                    path_coords(completo, parada.access.pre_path),
-                    nombre=f"Salida de zona de {persona.nombre}",
+            if stop.access.pre_path:
+                add_route_layer(
+                    map_obj,
+                    path_coords(complete_graph, stop.access.pre_path),
+                    name=f"Salida de zona de {person.name}",
                     color="#dc2626",
                     weight=5,
                     dash_array="4 6",
-                    grupo=grupo,
+                    group=group,
                 )
 
-        agregar_marcador(
-            mapa,
-            plan.destino.lat,
-            plan.destino.lon,
-            f"P{plan.numero}",
+        add_marker(
+            map_obj,
+            plan.destination.lat,
+            plan.destination.lon,
+            f"P{plan.number}",
             color="#15803d",
-            tooltip=plan.destino.nombre,
+            tooltip=plan.destination.name,
             popup=(
-                f"<b>Cierre viaje {plan.numero}: {plan.destino.id} — "
-                f"{plan.destino.nombre}</b><br>"
-                f"Cupo planificado restante: {plan.cupo_restante_destino}"
+                f"<b>Cierre viaje {plan.number}: {plan.destination.id} — "
+                f"{plan.destination.name}</b><br>"
+                f"Cupo planificado restante: {plan.remaining_destination_capacity}"
             ),
-            grupo=grupo,
+            group=group,
         )
 
-    ajustar_limites(mapa, coords_mapa)
+    fit_map_bounds(map_obj, map_coords)
     # LayerControl debe agregarse al final para que Folium defina primero todas las capas JS.
-    LayerControl(collapsed=False).add_to(mapa)
-    return guardar_mapa(mapa, nombre_archivo("brigada", vehiculo))
+    LayerControl(collapsed=False).add_to(map_obj)
+    return save_map(map_obj, build_map_filename("brigada", vehicle))

@@ -7,144 +7,151 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from .config import crear_cliente_chroma, crear_embeddings
+from .config import create_chroma_client, create_embeddings
 
 
 @dataclass(frozen=True)
 class ChromaSpec:
     """Identidad de una colección persistente y de su manifiesto."""
 
-    coleccion: str
-    manifiesto: str
-    version_chunker: int
+    collection_name: str
+    manifest_filename: str
+    chunker_version: int
 
 
-class ColeccionCache:
+class CollectionCache:
     """Caché de una colección en memoria, reutilizable por cada agente."""
 
     def __init__(self) -> None:
-        self._actual: Any | None = None
+        """Inicializa la caché vacía."""
+        self._current: Any | None = None
 
-    def obtener(
-        self, constructor: Callable[[], Any], *, recargar: bool = False
+    def get(
+        self, builder: Callable[[], Any], *, reload: bool = False
     ) -> Any:
-        if self._actual is None or recargar:
-            self._actual = constructor()
-        return self._actual
+        """Devuelve la colección en caché o la construye si aún no existe."""
+        if self._current is None or reload:
+            self._current = builder()
+        return self._current
 
-    def reiniciar(self) -> None:
-        self._actual = None
-
-
-def _ruta_manifiesto(directorio: Path | str, spec: ChromaSpec) -> Path:
-    return Path(directorio) / spec.manifiesto
+    def reset(self) -> None:
+        """Limpia la referencia en memoria de la colección."""
+        self._current = None
 
 
-def _leer_manifiesto(directorio: Path | str, spec: ChromaSpec) -> dict[str, Any]:
-    ruta = _ruta_manifiesto(directorio, spec)
+def _get_manifest_path(directory: Path | str, spec: ChromaSpec) -> Path:
+    """Devuelve la ruta del archivo de manifiesto para la colección."""
+    return Path(directory) / spec.manifest_filename
+
+
+def _read_manifest(directory: Path | str, spec: ChromaSpec) -> dict[str, Any]:
+    """Lee el manifiesto JSON de la colección o devuelve un dict vacío."""
+    manifest_path = _get_manifest_path(directory, spec)
     try:
-        return json.loads(ruta.read_text(encoding="utf-8"))
+        return json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
-def _guardar_manifiesto(
-    directorio: Path | str,
+def _save_manifest(
+    directory: Path | str,
     spec: ChromaSpec,
-    huella: str,
+    fingerprint: str,
     total: int,
-    modelo: str,
+    model_name: str,
 ) -> None:
-    ruta = _ruta_manifiesto(directorio, spec)
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    datos = {
-        "version_chunker": spec.version_chunker,
-        "huella": huella,
+    """Guarda el manifiesto con la huella del corpus y el modelo de embeddings."""
+    manifest_path = _get_manifest_path(directory, spec)
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    data = {
+        "chunker_version": spec.chunker_version,
+        "fingerprint": fingerprint,
         "total": total,
-        "coleccion": spec.coleccion,
-        "metrica": "cosine",
-        "modelo_embeddings": modelo,
+        "collection": spec.collection_name,
+        "metric": "cosine",
+        "embeddings_model": model_name,
     }
-    ruta.write_text(
-        json.dumps(datos, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    manifest_path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
 
-def _modelo_embeddings(embeddings: Any) -> str:
+def _get_embeddings_model(embeddings: Any) -> str:
     """Identifica el modelo de embeddings para invalidar colecciones obsoletas."""
     return str(getattr(embeddings, "model", type(embeddings).__name__))
 
 
-def _abrir_coleccion(cliente: Any, embeddings: Any, spec: ChromaSpec) -> Any:
+def _open_collection(client: Any, embeddings: Any, spec: ChromaSpec) -> Any:
     """Abre la colección existente (o la crea vacía) con métrica coseno."""
     from langchain_chroma import Chroma
 
     return Chroma(
-        collection_name=spec.coleccion,
+        collection_name=spec.collection_name,
         embedding_function=embeddings,
-        client=cliente,
+        client=client,
         collection_metadata={"hnsw:space": "cosine"},
     )
 
 
-def _borrar_coleccion(cliente: Any, spec: ChromaSpec) -> None:
+def _delete_collection(client: Any, spec: ChromaSpec) -> None:
+    """Elimina la colección en Chroma si ya existía."""
     try:
-        cliente.delete_collection(spec.coleccion)
+        client.delete_collection(spec.collection_name)
     except Exception:  # no existía: Chroma lanza errores distintos por versión
         pass
 
 
-def construir_coleccion(
+def build_collection(
     *,
     spec: ChromaSpec,
     corpus: Sequence[Any],
     ids: Sequence[str],
-    documentos: Callable[[], list[Any]],
-    huella: str,
-    mensaje_vacio: str,
-    forzar: bool = False,
+    documents: Callable[[], list[Any]],
+    fingerprint: str,
+    empty_message: str,
+    force: bool = False,
     embeddings: Any | None = None,
-    cliente: Any | None = None,
-    directorio: Path | str,
+    client: Any | None = None,
+    directory: Path | str,
 ) -> Any:
     """Construye o reutiliza una colección Chroma a partir de un corpus."""
     from langchain_chroma import Chroma
 
     if not corpus:
-        raise ValueError(mensaje_vacio)
+        raise ValueError(empty_message)
 
     if embeddings is None:
-        embeddings = crear_embeddings()
+        embeddings = create_embeddings()
 
-    propio = cliente is None
-    if propio:
-        cliente = crear_cliente_chroma(directorio)
-        manifiesto = _leer_manifiesto(directorio, spec)
-        modelo = _modelo_embeddings(embeddings)
+    owns_client = client is None
+    if owns_client:
+        client = create_chroma_client(directory)
+        manifest = _read_manifest(directory, spec)
+        model_name = _get_embeddings_model(embeddings)
         if (
-            not forzar
-            and manifiesto.get("huella") == huella
-            and manifiesto.get("modelo_embeddings") == modelo
+            not force
+            and manifest.get("fingerprint") == fingerprint
+            and manifest.get("embeddings_model") == model_name
         ):
-            existente = _abrir_coleccion(cliente, embeddings, spec)
-            if existente._collection.count() == len(corpus):
-                return existente
+            existing = _open_collection(client, embeddings, spec)
+            if existing._collection.count() == len(corpus):
+                return existing
 
-    _borrar_coleccion(cliente, spec)
-    coleccion = Chroma.from_documents(
-        documents=documentos(),
+    _delete_collection(client, spec)
+    collection = Chroma.from_documents(
+        documents=documents(),
         embedding=embeddings,
         ids=list(ids),
-        collection_name=spec.coleccion,
-        client=cliente,
+        collection_name=spec.collection_name,
+        client=client,
         collection_metadata={"hnsw:space": "cosine"},
     )
-    if propio:
-        _guardar_manifiesto(
-            directorio,
+    if owns_client:
+        _save_manifest(
+            directory,
             spec,
-            huella,
+            fingerprint,
             len(corpus),
-            _modelo_embeddings(embeddings),
+            _get_embeddings_model(embeddings),
         )
-    return coleccion
+    return collection

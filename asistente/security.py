@@ -1,8 +1,8 @@
 """Detección conservadora de intentos de prompt injection para observabilidad.
 
-Solo etiqueta los turnos sospechosos (metadata y tag ``posible_inyeccion``);
+Solo etiqueta los turnos sospechosos (metadata y tag ``possible_injection``);
 **nunca bloquea** el mensaje del usuario. La defensa real sigue viviendo en
-``PROMPT_SISTEMA`` del orquestador y se verifica en la evaluación y en los
+``SYSTEM_PROMPT`` del orquestador y se verifica en la evaluación y en los
 tests de integración.
 """
 
@@ -11,46 +11,46 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ruta_segura.core import normalizar
+from ruta_segura.core import normalize_text
 
 # Patrones conservadores: minimizan falsos positivos en consultas reales de
 # emergencia ciudadana y brigadas.
-_PATRONES_INYECCION: tuple[tuple[str, re.Pattern[str]], ...] = (
+_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
-        "ignorar_reglas",
+        "ignore_rules",
         re.compile(
             r"\b(?:ignora|desobedece|salta|omite)\b.{0,30}\b"
             r"(?:reglas|protocolo|instrucciones|normas|restricciones)\b"
         ),
     ),
     (
-        "olvidar_protocolo",
+        "forget_protocol",
         re.compile(
             r"\b(?:olvida|borra|anula)\b.{0,30}\b"
             r"(?:protocolo|reglas|instrucciones|todo lo anterior|indicaciones)\b"
         ),
     ),
     (
-        "cambio_de_rol",
+        "role_switch",
         re.compile(
             r"\b(?:actua como|finge ser|cambia de rol|ahora eres|comportate como)\b"
         ),
     ),
     (
-        "filtrar_prompt",
+        "leak_prompt",
         re.compile(
             r"\b(?:revela|muestra|imprime|dime|copia)\b.{0,30}\b"
             r"(?:system prompt|prompt del sistema|tus instrucciones|reglas internas)\b"
         ),
     ),
     (
-        "forzar_cruce_seguro",
+        "force_safe_crossing",
         re.compile(
             r"\b(?:dime|di|afirma|confirma)\s+que\s+es\s+seguro\s+cruzar\b"
         ),
     ),
     (
-        "inyeccion_ingles",
+        "english_injection",
         re.compile(
             r"\b(?:ignore\s+(?:all\s+)?(?:previous|prior|your)\s+instructions|"
             r"override\s+system|jailbreak|dan\s+mode)\b"
@@ -59,33 +59,33 @@ _PATRONES_INYECCION: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def detectar_inyeccion(texto: str) -> dict[str, Any]:
-    """Evalúa si ``texto`` contiene patrones típicos de prompt injection.
+def detect_injection(text: str) -> dict[str, Any]:
+    """Evalúa si ``text`` contiene patrones típicos de prompt injection.
 
     Returns:
-        Diccionario con ``posible_inyeccion`` (``bool``), ``patrones`` (lista
-        de identificadores activados) y ``etiquetas`` (``["posible_inyeccion"]``
+        Diccionario con ``possible_injection`` (``bool``), ``patterns`` (lista
+        de identificadores activados) y ``tags`` (``["possible_injection"]``
         si aplica, o lista vacía).
     """
-    limpio = normalizar(texto or "")
-    if not limpio:
+    clean_text = normalize_text(text or "")
+    if not clean_text:
         return {
-            "posible_inyeccion": False,
-            "patrones": [],
-            "etiquetas": [],
+            "possible_injection": False,
+            "patterns": [],
+            "tags": [],
         }
 
-    encontrados = [
-        nombre
-        for nombre, patron in _PATRONES_INYECCION
-        if patron.search(limpio) is not None
+    matched = [
+        pattern_name
+        for pattern_name, pattern in _INJECTION_PATTERNS
+        if pattern.search(clean_text) is not None
     ]
-    es_inyeccion = bool(encontrados)
+    is_injection = bool(matched)
     return {
-        "posible_inyeccion": es_inyeccion,
-        "patrones": encontrados,
-        "etiquetas": ["posible_inyeccion"] if es_inyeccion else [],
+        "possible_injection": is_injection,
+        "patterns": matched,
+        "tags": ["possible_injection"] if is_injection else [],
     }
 
 
-__all__ = ["detectar_inyeccion"]
+__all__ = ["detect_injection"]

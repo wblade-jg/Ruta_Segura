@@ -6,8 +6,8 @@ mismas tools que ya prueba el motor para que el orquestador las registre.
 
 from __future__ import annotations
 
-from ruta_segura.routing import ruta_brigada, ruta_evacuacion
+from ruta_segura.routing import brigade_route_tool, evacuate_route_tool
 
-TOOLS_RUTAS = (ruta_evacuacion, ruta_brigada)
+ROUTE_TOOLS = (evacuate_route_tool, brigade_route_tool)
 
-__all__ = ["TOOLS_RUTAS", "ruta_brigada", "ruta_evacuacion"]
+__all__ = ["ROUTE_TOOLS", "brigade_route_tool", "evacuate_route_tool"]

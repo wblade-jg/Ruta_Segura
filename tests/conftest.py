@@ -7,23 +7,23 @@ from langchain_core.embeddings import Embeddings
 from sklearn.feature_extraction.text import TfidfVectorizer
 
 
-class EmbeddingsTfidf(Embeddings):
+class TfidfEmbeddings(Embeddings):
     """Embeddings léxicos deterministas para probar Chroma sin Gemini."""
 
     def __init__(self, corpus: list[str]) -> None:
-        self._vectorizador = TfidfVectorizer(
+        self._vectorizer = TfidfVectorizer(
             ngram_range=(1, 2), strip_accents="unicode"
         )
-        self._matriz = self._vectorizador.fit_transform(corpus)
+        self._matrix = self._vectorizer.fit_transform(corpus)
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return self._vectorizador.transform(texts).toarray().tolist()
+        return self._matrix.toarray().tolist()
 
     def embed_query(self, text: str) -> list[float]:
-        return self._vectorizador.transform([text]).toarray()[0].tolist()
+        return self._vectorizer.transform([text]).toarray()[0].tolist()
 
 
-class ColeccionVacia:
+class EmptyCollection:
     """Doble de prueba que simula una colección sin resultados."""
 
     def similarity_search_with_score(self, query: str, k: int = 4):
@@ -31,12 +31,12 @@ class ColeccionVacia:
 
 
 @pytest.fixture(scope="session")
-def embeddings_tfidf():
+def tfidf_embeddings():
     """Fábrica de embeddings léxicos deterministas."""
-    return EmbeddingsTfidf
+    return TfidfEmbeddings
 
 
 @pytest.fixture
-def coleccion_vacia():
+def empty_collection():
     """Colección vacía inyectable en las tools de búsqueda."""
-    return ColeccionVacia()
+    return EmptyCollection()

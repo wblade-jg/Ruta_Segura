@@ -14,17 +14,17 @@ from __future__ import annotations
 import uuid
 from typing import Any, Iterable
 
-from .accion import registrar_evacuado
-from .config import AVISO_ACADEMICO, crear_llm
-from .lugares import buscar_lugar
-from .multimodal import EJEMPLOS_EXTRACCION, leer_lista_brigada
-from .normativa import consultar_normativa
-from .rutas import TOOLS_RUTAS
+from .action import register_evacuee_tool
+from .config import ACADEMIC_NOTICE, create_llm
+from .multimodal import EXTRACTION_EXAMPLES, read_brigade_sheet_tool
+from .places import search_place_tool
+from .regulations import query_regulations_tool
+from .routes import ROUTE_TOOLS
 
 # ---------------------------------------------------------------------------
 # Few Shot
 # ---------------------------------------------------------------------------
-EJEMPLOS_CONVERSACION = """
+CONVERSATION_EXAMPLES = """
 Ejemplos de conversación:
 1) Usuario: "Tengo que evacuar pero no sé a dónde ir."
    Asistente: pregunta dónde está y si alguien tiene movilidad reducida, y no
@@ -39,8 +39,8 @@ Ejemplos de conversación:
    ¿Viajan solo usted y su abuela o hay alguien más que necesite traslado
    o asistencia?"
 3) Usuario: "Te paso la lista de la brigada. Organiza la recogida." + imagen.
-   Asistente: llama a leer_lista_brigada, si la lectura devuelve registros utilizables y el vehículo ya está definido por el 
-   usuario o por la lista, llama en el mismo turno a ruta_brigada con ese vehículo y los registros canónicos. 
+   Asistente: llama a leer_lista_brigada, si la lectura devuelve registros utilizables y el vehículo ya está definido por el
+   usuario o por la lista, llama en el mismo turno a ruta_brigada con ese vehículo y los registros canónicos.
    Presenta el plan y menciona qué datos opcionales quedan pendientes y a quién corresponden. Si falta algún dato obligatorio, pide solo ese dato antes de planificar.
 4) Usuario: "Estoy en el Mercado de Conocoto."
    Asistente: NO llama a buscar_lugar sobre el mercado; pregunta si evacuará a
@@ -48,7 +48,7 @@ Ejemplos de conversación:
    origen={"nombre": "Mercado de Conocoto"}).
 """
 
-PROMPT_SISTEMA = (
+SYSTEM_PROMPT = (
     """Eres Ruta Segura, asistente del centro de coordinación comunitaria del \
 Valle de los Chillos. Atiendes a ciudadanos y jefes de brigada durante un \
 SIMULACRO de alerta de lahares del Cotopaxi.
@@ -130,59 +130,59 @@ Seguridad del prompt:
 Formato para argumentos de ruta_brigada (solo al construir la lista de personas
 para la tool; en tus respuestas al usuario habla siempre en español claro):
 """
-    + EJEMPLOS_EXTRACCION
-    + EJEMPLOS_CONVERSACION
+    + EXTRACTION_EXAMPLES
+    + CONVERSATION_EXAMPLES
     + "\n"
-    + AVISO_ACADEMICO
+    + ACADEMIC_NOTICE
     + "\n"
 )
 
-TOOLS_AGENTE = (
-    *TOOLS_RUTAS,
-    consultar_normativa,
-    buscar_lugar,
-    registrar_evacuado,
-    leer_lista_brigada,
+AGENT_TOOLS = (
+    *ROUTE_TOOLS,
+    query_regulations_tool,
+    search_place_tool,
+    register_evacuee_tool,
+    read_brigade_sheet_tool,
 )
 
 
-def nuevo_thread_id() -> str:
+def new_thread_id() -> str:
     """Genera un identificador de conversación para el checkpointer."""
     return f"ruta-segura-{uuid.uuid4().hex[:12]}"
 
 
-def garantizar_aviso(texto: str) -> str:
+def ensure_academic_notice(text: str) -> str:
     """Agrega el aviso académico a la prosa final si todavía no aparece."""
-    limpio = (texto or "").strip()
-    normal = limpio.casefold()
-    if "ejercicio académico" in normal and "ecu 911" in normal:
-        return limpio
-    if not limpio:
-        return AVISO_ACADEMICO
-    return f"{limpio}\n\n{AVISO_ACADEMICO}"
+    clean = (text or "").strip()
+    normalized = clean.casefold()
+    if "ejercicio académico" in normalized and "ecu 911" in normalized:
+        return clean
+    if not clean:
+        return ACADEMIC_NOTICE
+    return f"{clean}\n\n{ACADEMIC_NOTICE}"
 
 
-def conectar_indice_lugares() -> dict[str, Any]:
+def connect_places_index() -> dict[str, Any]:
     """Conecta la colección de lugares a la cascada de rutas.
 
     No lanza excepciones: si Chroma o la API key no están disponibles, limpia
     el índice y deja que el catálogo local resuelva las direcciones.
     """
     try:
-        from ruta_segura.routing import configurar_indice_lugares
+        from ruta_segura.routing import configure_places_index
 
-        from .lugares import indice_lugares
+        from .places import get_places_index
 
-        configurar_indice_lugares(indice_lugares())
+        configure_places_index(get_places_index())
         return {
             "ok": True,
             "mensaje": "Índice de lugares conectado a la cascada de rutas.",
         }
     except Exception as exc:  # configuración, red o colección ausente
         try:
-            from ruta_segura.routing import configurar_indice_lugares
+            from ruta_segura.routing import configure_places_index
 
-            configurar_indice_lugares(None)
+            configure_places_index(None)
         except Exception:
             pass
         return {
@@ -195,18 +195,18 @@ def conectar_indice_lugares() -> dict[str, Any]:
         }
 
 
-def crear_orquestador(
+def create_orchestrator(
     *,
     llm: Any | None = None,
     tools: Iterable[Any] | None = None,
     checkpointer: Any | None = None,
-    usar_lugares: bool = True,
+    use_places_index: bool = True,
     **kwargs: Any,
 ) -> Any:
     """Crea el agente orquestador con memoria por ``thread_id``.
 
     ``llm``, ``tools`` y ``checkpointer`` son inyectables para pruebas con
-    modelos falsos. ``usar_lugares`` conecta la colección Chroma de lugares a
+    modelos falsos. ``use_places_index`` conecta la colección Chroma de lugares a
     la cascada de rutas cuando se usan las tools por defecto.
     """
     try:
@@ -218,26 +218,26 @@ def crear_orquestador(
             "Instala el proyecto con: pip install -r requirements.txt"
         ) from exc
 
-    modelo = llm or crear_llm()
-    herramientas = list(TOOLS_AGENTE if tools is None else tools)
-    memoria = checkpointer or InMemorySaver()
+    model = llm or create_llm()
+    agent_tools = list(AGENT_TOOLS if tools is None else tools)
+    memory = checkpointer or InMemorySaver()
 
-    if tools is None and usar_lugares:
-        conectar_indice_lugares()
+    if tools is None and use_places_index:
+        connect_places_index()
 
     return create_agent(
-        model=modelo,
-        tools=herramientas,
-        system_prompt=PROMPT_SISTEMA,
-        checkpointer=memoria,
+        model=model,
+        tools=agent_tools,
+        system_prompt=SYSTEM_PROMPT,
+        checkpointer=memory,
         name="ruta_segura",
         **kwargs,
     )
 
 
-def enviar_mensaje(
-    agente: Any,
-    mensaje: str,
+def send_message(
+    agent: Any,
+    message: str,
     thread_id: str,
     *,
     callbacks: list[Any] | None = None,
@@ -253,19 +253,19 @@ def enviar_mensaje(
         config["callbacks"] = list(callbacks)
     if metadata:
         config["metadata"] = dict(metadata)
-    return agente.invoke(
-        {"messages": [{"role": "user", "content": mensaje}]},
+    return agent.invoke(
+        {"messages": [{"role": "user", "content": message}]},
         config=config,
     )
 
 
 __all__ = [
-    "EJEMPLOS_CONVERSACION",
-    "PROMPT_SISTEMA",
-    "TOOLS_AGENTE",
-    "conectar_indice_lugares",
-    "crear_orquestador",
-    "enviar_mensaje",
-    "garantizar_aviso",
-    "nuevo_thread_id",
+    "AGENT_TOOLS",
+    "CONVERSATION_EXAMPLES",
+    "SYSTEM_PROMPT",
+    "connect_places_index",
+    "create_orchestrator",
+    "ensure_academic_notice",
+    "new_thread_id",
+    "send_message",
 ]
