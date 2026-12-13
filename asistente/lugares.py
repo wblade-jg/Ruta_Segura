@@ -183,6 +183,8 @@ def huella_corpus(fichas: Sequence[FichaLugar]) -> str:
         digest.update(b"\0")
         digest.update(ficha.texto.encode("utf-8"))
         digest.update(b"\0")
+        digest.update(f"{ficha.lat:.6f},{ficha.lon:.6f}".encode("utf-8"))
+        digest.update(b"\0")
     return digest.hexdigest()
 
 
@@ -307,7 +309,13 @@ def buscar_lugar_datos(
             "Indica el nombre o la dirección del lugar que buscas.",
         )
 
-    limite = int(k if k is not None else TOP_K_LUGARES)
+    try:
+        limite = int(k if k is not None else TOP_K_LUGARES)
+    except (TypeError, ValueError):
+        return _error(
+            "top_k_invalido",
+            "top_k debe ser un entero mayor o igual a 1.",
+        )
     if limite < 1:
         return _error(
             "top_k_invalido",
@@ -449,11 +457,14 @@ def indice_lugares(
 ) -> ChromaPlaceIndex:
     """Devuelve un índice de lugares listo para ``Geocoder(place_index=...)``.
 
-    Acepta un ``langchain_chroma.Chroma`` o una colección cruda de Chroma y
-    siempre entrega a ``ChromaPlaceIndex`` la colección que sabe responder
-    ``query``.
+    Conserva el objeto ``langchain_chroma.Chroma`` (cuando tiene
+    ``similarity_search_with_score``) para usar los mismos embeddings Gemini con
+    los que se construyó la colección; también acepta colecciones crudas de
+    Chroma o mocks con ``query()``.
     """
     almacen = coleccion if coleccion is not None else obtener_coleccion()
+    if hasattr(almacen, "similarity_search_with_score"):
+        return IndiceLugaresParaRutas(almacen, min_similarity=min_similarity)
     crudo = getattr(almacen, "_collection", almacen)
     return IndiceLugaresParaRutas(crudo, min_similarity=min_similarity)
 

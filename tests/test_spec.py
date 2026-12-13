@@ -21,11 +21,13 @@ from ruta_segura.routing import _plan_brigada, _plan_evacuacion
 
 
 @pytest.fixture(autouse=True)
-def cupos_limpios():
+def cupos_limpios(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    monkeypatch.setattr(config, "ESTADO_CUPOS", tmp_path / "estado_cupos.json")
+    SafePointRegistry.reiniciar_singleton()
     registro = SafePointRegistry.instancia()
     registro.reiniciar_cupos()
     yield
-    registro.reiniciar_cupos()
+    SafePointRegistry.reiniciar_singleton()
 
 
 def _mapa_de(payload: dict[str, Any]) -> Path:
@@ -450,3 +452,76 @@ def test_brigada_vehiculo_invalido():
     assert payload["error"] == "vehiculo_invalido"
     assert "camioneta doble cabina" in payload["opciones"]
     assert "furgoneta adaptada" in payload["opciones"]
+
+
+def test_direccion_desconocida_con_sector_no_colapsa_al_centroide(tmp_path: Path):
+    llamadas: list[str] = []
+
+    class FakeNominatim(NominatimClient):
+        def __init__(self):
+            self.ultimo_error = ""
+
+        def buscar(self, texto: str, limite: int = 5):
+            llamadas.append(texto)
+            return [
+                {
+                    "lat": "-0.2990",
+                    "lon": "-78.4780",
+                    "name": "Calle García Moreno 450",
+                    "display_name": "Calle García Moreno 450, Conocoto, Quito",
+                    "address": {"suburb": "Conocoto"},
+                    "importance": 0.5,
+                }
+            ]
+
+    catalogo = CatalogoLugares(cache_path=tmp_path / "cache.json")
+    geocoder = Geocoder(catalogo=catalogo, nominatim=FakeNominatim(), usar_red=True)
+    r = geocoder.resolver("Calle García Moreno 450, Conocoto")
+    assert r.ok is True
+    assert r.fuente == "nominatim"
+    assert llamadas
+
+
+def test_expandir_personas_respeta_sillas_ruedas_en_grupos():
+    from ruta_segura.routing import _expandir_personas
+
+    grupo = [
+        {
+            "nombre": "Familia Pérez",
+            "direccion": "Mercado de Conocoto",
+            "condicion": "1 silla de ruedas",
+            "cantidad": 3,
+            "sillas_ruedas": 1,
+        }
+    ]
+    expandidas = _expandir_personas(grupo)
+    assert len(expandidas) == 3
+    sillas = [p for p in expandidas if "silla" in p["condicion"].lower()]
+    assert len(sillas) == 1
+
+
+def test_ruta_evacuacion_a_pie_none_devuelve_error_como_dato():
+    from ruta_segura.routing import ruta_evacuacion
+
+    raw = ruta_evacuacion.invoke(
+        {"origen": {"nombre": "Mercado de Conocoto"}, "a_pie": None}
+    )
+    datos = json.loads(raw)
+    assert datos["ok"] is False
+    assert datos["error"] == "datos_incompletos"
+
+
+def test_mapa_escapa_html_en_popups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from ruta_segura import maps
+
+    monkeypatch.setattr(config, "SALIDAS", tmp_path)
+    payload = _plan_evacuacion(
+        {"nombre": '<script>alert("xss")</script>', "lat": -0.2976, "lon": -78.4802},
+        a_pie=True,
+        movilidad_reducida=False,
+        usar_red=False,
+    )
+    assert payload["ok"] is True
+    contenido = Path(payload["mapa"]).read_text(encoding="utf-8")
+    assert '<script>alert("xss")</script>' not in contenido
+    assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in contenido

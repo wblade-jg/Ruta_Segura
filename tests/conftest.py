@@ -17,7 +17,7 @@ class EmbeddingsTfidf(Embeddings):
         self._matriz = self._vectorizador.fit_transform(corpus)
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return self._matriz.toarray().tolist()
+        return self._vectorizador.transform(texts).toarray().tolist()
 
     def embed_query(self, text: str) -> list[float]:
         return self._vectorizador.transform([text]).toarray()[0].tolist()

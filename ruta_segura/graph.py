@@ -73,46 +73,48 @@ def path_coords(G: nx.Graph, path: Iterable[int]) -> list[tuple[float, float]]:
     return [(G.nodes[n]["y"], G.nodes[n]["x"]) for n in path]
 
 
-def velocidad_arista_kmh(data: dict) -> float:
-    """25 km/h en calles del valle; 40 km/h en la Autopista Rumiñahui."""
-    nombre = data.get("name", "")
-    nombres = nombre if isinstance(nombre, (list, tuple)) else [nombre]
-    for n in nombres:
-        n_norm = normalizar(n or "")
-        if "autopista" in n_norm and "ruminahui" in n_norm:
-            return config.VELOCIDAD_AUTOPISTA_KMH
-    return config.VELOCIDAD_VEHICULO_KMH
+def velocidad_arista_kmh(
+    data: dict,
+    velocidad_por_defecto: float = config.VELOCIDAD_VEHICULO_KMH,
+    *,
+    permitir_autopista: bool = True,
+) -> float:
+    """25 km/h en calles del valle; 40 km/h en la Autopista Rumiñahui fuera de amenaza."""
+    if permitir_autopista:
+        nombre = data.get("name", "")
+        nombres = nombre if isinstance(nombre, (list, tuple)) else [nombre]
+        for n in nombres:
+            n_norm = normalizar(n or "")
+            if "autopista" in n_norm and "ruminahui" in n_norm:
+                return config.VELOCIDAD_AUTOPISTA_KMH
+    return velocidad_por_defecto
 
 
 def path_time_minutes(
     G: nx.Graph,
     path: Iterable[int],
     velocidad_por_defecto: float = config.VELOCIDAD_VEHICULO_KMH,
+    *,
+    permitir_autopista: bool = True,
 ) -> float:
     """Tiempo de conducción de un camino, respetando la velocidad por arista."""
     nodos = list(path)
     segundos = 0.0
     for u, v in zip(nodos, nodos[1:]):
-        data = G.get_edge_data(u, v)
-        if not data:
+        data = best_edge(G, u, v)
+        if data is None:
             continue
-        if "length" in data:
-            aristas = [data]
-        else:
-            aristas = list(data.values())
-
-        mejor = math.inf
-        for d in aristas:
-            largo_m = float(d.get("length", 0.0))
-            if not largo_m:
-                continue
-            velocidad = velocidad_arista_kmh(d)
-            if velocidad <= 0:
-                velocidad = velocidad_por_defecto
-            t = largo_m / (velocidad / 3.6)
-            mejor = min(mejor, t)
-        if math.isfinite(mejor):
-            segundos += mejor
+        largo_m = float(data.get("length", 0.0))
+        if not largo_m:
+            continue
+        velocidad = velocidad_arista_kmh(
+            data,
+            velocidad_por_defecto=velocidad_por_defecto,
+            permitir_autopista=permitir_autopista,
+        )
+        if velocidad <= 0:
+            velocidad = config.VELOCIDAD_VEHICULO_KMH
+        segundos += largo_m / (velocidad / 3.6)
     return segundos / 60.0
 
 
@@ -173,6 +175,8 @@ def nodos_que_alcazan(G: nx.Graph, destinos: Iterable[int]) -> set[int]:
 
 
 def nodos_alcanzables_desde(G: nx.Graph, origen: int) -> set[int]:
+    if origen not in G:
+        return set()
     return nx.descendants(G, origen) | {origen}
 
 
@@ -390,3 +394,9 @@ def get_network() -> NetworkData:
         eliminadas_walk=elim_walk,
         eliminadas_drive=elim_drive,
     )
+
+
+def reiniciar_redes() -> None:
+    """Limpia la caché de grafos y zonas de amenaza (útil en pruebas)."""
+    get_network.cache_clear()
+    get_threat_zones.cache_clear()

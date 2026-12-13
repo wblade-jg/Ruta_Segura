@@ -313,6 +313,15 @@ def test_indice_lugares_desenvuelve_la_coleccion_de_langchain() -> None:
     assert indice.collection is crudo
 
 
+def test_indice_lugares_funciona_con_coleccion_langchain_real(coleccion) -> None:
+    indice = lugares.indice_lugares(coleccion=coleccion, min_similarity=0.1)
+    assert indice.collection is coleccion
+    resultados = indice.buscar("Parque La Moya")
+    assert resultados
+    assert resultados[0]["id"] == "PS-11"
+    assert indice.buscar("Mercado de Conocoto") == []
+
+
 def test_routing_permite_inyectar_y_limpiar_el_indice() -> None:
     fake = object()
     try:

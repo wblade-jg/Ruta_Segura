@@ -277,7 +277,15 @@ def buscar_normativa(
             "mensaje": "Escribe una pregunta sobre el protocolo.",
         }
 
-    limite = int(k if k is not None else TOP_K_NORMATIVA)
+    try:
+        limite = int(k if k is not None else TOP_K_NORMATIVA)
+    except (TypeError, ValueError):
+        return {
+            "ok": False,
+            "tool": "consultar_normativa",
+            "error": "top_k_invalido",
+            "mensaje": "top_k debe ser un entero mayor o igual a 1.",
+        }
     if limite < 1:
         return {
             "ok": False,

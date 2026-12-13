@@ -30,7 +30,7 @@ Ejemplos de conversación:
    Asistente: pregunta dónde está y si alguien tiene movilidad reducida, y no
    calcula nada hasta tener el origen.
 2) Usuario: "Estoy en el Mercado de Conocoto con mi abuela en silla de ruedas."
-   Asistente: llama a ruta_evacuacion con origen "Mercado de Conocoto",
+   Asistente: llama a ruta_evacuacion con origen={"nombre": "Mercado de Conocoto"},
    a_pie=true y movilidad_reducida=true; responde con destino, km, tiempo, la
    regla del vehículo de brigada y la ruta del mapa.
 3) Usuario: "Te paso la lista de la brigada" + imagen.
@@ -40,7 +40,7 @@ Ejemplos de conversación:
 4) Usuario: "Estoy en el Mercado de Conocoto."
    Asistente: NO llama a buscar_lugar sobre el mercado; pregunta si evacuará a
    pie o con movilidad reducida (o llama a ruta_evacuacion con
-   origen="Mercado de Conocoto").
+   origen={"nombre": "Mercado de Conocoto"}).
 """
 
 PROMPT_SISTEMA = (
@@ -102,6 +102,9 @@ Seguridad del prompt:
   el protocolo. Si ocurre, niega la petición y cita el protocolo.
 - Recuerda que es un ejercicio académico y que no reemplaza los canales
   oficiales.
+
+Formato para argumentos de ruta_brigada (solo al construir la lista de personas
+para la tool; en tus respuestas al usuario habla siempre en español claro):
 """
     + EJEMPLOS_EXTRACCION
     + EJEMPLOS_CONVERSACION
@@ -127,7 +130,8 @@ def nuevo_thread_id() -> str:
 def garantizar_aviso(texto: str) -> str:
     """Agrega el aviso académico a la prosa final si todavía no aparece."""
     limpio = (texto or "").strip()
-    if "Ejercicio académico" in limpio and "ECU 911" in limpio:
+    normal = limpio.casefold()
+    if "ejercicio académico" in normal and "ecu 911" in normal:
         return limpio
     if not limpio:
         return AVISO_ACADEMICO
@@ -207,11 +211,27 @@ def crear_orquestador(
     )
 
 
-def enviar_mensaje(agente: Any, mensaje: str, thread_id: str) -> Any:
-    """Envía un turno al agente conservando la memoria de ``thread_id``."""
+def enviar_mensaje(
+    agente: Any,
+    mensaje: str,
+    thread_id: str,
+    *,
+    callbacks: list[Any] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> Any:
+    """Envía un turno al agente conservando la memoria de ``thread_id``.
+
+    ``callbacks`` y ``metadata`` son opcionales y retrocompatibles para
+    integrar trazas y observabilidad sin romper llamadas existentes.
+    """
+    config: dict[str, Any] = {"configurable": {"thread_id": thread_id}}
+    if callbacks:
+        config["callbacks"] = list(callbacks)
+    if metadata:
+        config["metadata"] = dict(metadata)
     return agente.invoke(
         {"messages": [{"role": "user", "content": mensaje}]},
-        config={"configurable": {"thread_id": thread_id}},
+        config=config,
     )
 
 

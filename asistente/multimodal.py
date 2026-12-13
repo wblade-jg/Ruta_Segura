@@ -171,12 +171,15 @@ def medir_nitidez(imagen_bytes: bytes) -> float:
 
 def _cantidad_desde_nombre(nombre: str | None) -> int | None:
     """Recupera una cantidad explícita del nombre (p. ej. ``Familia Cando (3)``)."""
-    texto = nombre or ""
+    texto = (nombre or "").strip()
+    if not texto or _vacio(texto):
+        return None
     coincidencia = re.search(r"\(\s*(\d+)\s*\)", texto) or re.search(
         r"\b(?:x|por)\s*(\d+)\b", texto, flags=re.IGNORECASE
     )
     if coincidencia:
-        return int(coincidencia.group(1))
+        valor = int(coincidencia.group(1))
+        return valor if valor >= 1 else None
     if re.search(r"\b(familia|grupo|hogar)\b", texto, flags=re.IGNORECASE):
         return None
     return 1
@@ -205,6 +208,17 @@ def normalizar_registro(datos: dict[str, Any]) -> dict[str, Any]:
     for alias, campo in ALIAS_REGISTRO.items():
         if limpio.get(campo) in (None, "") and limpio.get(alias) not in (None, ""):
             limpio[campo] = limpio[alias]
+
+    for campo_int, minimo in (("cantidad", 1), ("sillas_ruedas", 0)):
+        valor_raw = limpio.get(campo_int)
+        if _vacio(valor_raw):
+            limpio[campo_int] = None
+        elif not isinstance(valor_raw, bool):
+            try:
+                entero = int(valor_raw)
+                limpio[campo_int] = entero if entero >= minimo else None
+            except (TypeError, ValueError):
+                limpio[campo_int] = None
 
     registro = RegistroBrigada.model_validate(limpio).model_dump()
 
@@ -533,6 +547,7 @@ __all__ = [
     "ALIAS_REGISTRO",
     "CAMPOS_LISTA",
     "CARPETA_IMAGENES",
+    "CARPETA_UPLOADS",
     "DESCRIPCION_TOOL",
     "EJEMPLOS_EXTRACCION",
     "LecturaBrigada",

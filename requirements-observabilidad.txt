@@ -1,0 +1,10 @@
+# Dependencias opcionales de observabilidad y evaluación (Práctica 7).
+# Se mantienen fuera de requirements.txt para no cargar la instalación base
+# ni los tests offline.
+#
+# Instalación:
+#   .venv/bin/pip install -r requirements-observabilidad.txt
+
+arize-phoenix-otel>=0.16,<1
+openinference-instrumentation-langchain>=0.1
+arize-phoenix-evals>=3,<4

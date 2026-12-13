@@ -16,9 +16,17 @@ Streamlit (`app.py`) y el aviso académico aparece en la interfaz y en cada mapa
 | `ruta_segura/geocoding.py` | Cascada de geocodificación, catálogo/caché, Chroma y Nominatim |
 | `ruta_segura/routing.py` | `ruta_evacuacion`, `ruta_brigada`, TSP y JSON |
 | `ruta_segura/maps.py` | Mapas HTML de evacuación y brigada con aviso |
-| `asistente/` | Capa de agentes: configuración, RAG, rutas, multimodal y acción |
-| `asistente/ui.py` | Helpers puros de la interfaz: mapa, textos y uploads |
-| `app.py` | Interfaz Streamlit con memoria por `thread_id` |
+| `asistente/` | Capa de agentes: configuración, RAG, rutas, multimodal, acción y observabilidad |
+| `asistente/chroma_utils.py` | Construcción y caché compartida de colecciones Chroma |
+| `asistente/ui.py` | Helpers puros de la interfaz: mapa, textos, cupos y uploads |
+| `asistente/ui_components.py` | Componentes visuales, tarjetas y estilos de Streamlit |
+| `asistente/telemetria.py` | Telemetría opcional con Arize Phoenix / OpenInference (no-op si está apagada) |
+| `asistente/costos.py` | Conteo de tokens y estimación de costo USD por turno e hilo |
+| `asistente/evaluacion.py` | Escenarios de control, evaluación LLM-as-Judge y CLI `--correr` |
+| `asistente/seguridad.py` | Detector conservador de prompt injection para trazas |
+| `app.py` | Interfaz Streamlit con memoria por `thread_id` y barra de observabilidad |
+| `docker-compose.yml` | Servicio local de Arize Phoenix en `127.0.0.1:6006` con SQLite persistente |
+| `requirements-observabilidad.txt` | Dependencias opcionales de Phoenix y evaluación (fuera del base) |
 
 ## 2. Instalación
 
@@ -287,7 +295,7 @@ python -m pytest -q tests/test_accion.py
 
 ### 9.3 Agente Multimodal (Fase 4)
 
-- **Entrada:** solo el nombre de un PNG/JPG de `imagenes/`; se rechazan rutas
+- **Entrada:** solo el nombre de un PNG/JPG de `imagenes/` o `imagenes/uploads/`; se rechazan rutas
   absolutas, `..` y otros formatos.
 - **Visión:** Gemini `gemini-3.1-flash-lite` con salida estructurada. Antes de
   llamar al modelo se mide la nitidez; si es menor a `500` pide otra foto y no
@@ -371,5 +379,96 @@ python -m pytest -q tests/test_orquestador.py
 # Conversación real e inyección de prompt (requiere GOOGLE_API_KEY)
 python -m pytest -q -m integration tests/test_orquestador.py
 ```
+
+---
+
+## 10. Decisiones de ingeniería (requisitos de clase)
+
+### Arquitectura del sistema
+
+```text
+Usuario (Streamlit app.py) ──► Orquestador (create_agent + Gemini + InMemorySaver)
+                                  ├── Normativa   (Chroma coseno: base_conocimiento/, 20 secciones)
+                                  ├── Lugares     (Chroma coseno: fichas_puntos_seguros.txt, 30 fichas)
+                                  ├── Rutas       (ruta_segura/: G_seguro sin Cotopaxi + Dijkstra + TSP)
+                                  ├── Multimodal  (Gemini visión: imagenes/ + imagenes/uploads/)
+                                  └── Acción      (registro_evacuados.txt + cupos transaccionales)
+                                  └── Observabilidad opcional (Phoenix OTLP + costos + LLM-as-Judge)
+```
+
+### Presupuesto de tokens (Clase 1)
+
+Enviar todos los recursos al contexto del LLM es inviable tanto por ventana de contexto como por latencia y costo:
+
+| Recurso | Tamaño real | Tokens estimados (~4 bytes/tok) | Por qué no va completo al prompt |
+|---|---:|---:|---|
+| `grafo_chillos_walk.graphml` | 18,878,614 B | ~4,719,653 | Excede 4.5× la ventana de 1M tokens; el LLM no ejecuta Dijkstra |
+| `grafo_chillos_drive.graphml` | 12,220,974 B | ~3,055,243 | Excede 2.9× la ventana de 1M tokens |
+| `zonas_amenaza_volcanica.geojson` | 883,919 B | ~220,979 | Geometrías poligonales deben evaluarse con `shapely`/`geopandas` |
+| `fichas_puntos_seguros.txt` (30) | 6,322 B | ~1,580 | Se indexan en Chroma (coordenadas en metadata) para recuperar solo `top_k=5` |
+| `base_conocimiento/*.txt` (20 sec.) | 5,095 B | ~1,273 | Se indexan por sección numerada para citar con precisión (`top_k=4`) |
+
+En conjunto, los grafos y polígonos suman **~32 MB (~8.0 millones de tokens)**, casi 8 veces la ventana de `gemini-3.1-flash-lite` (1,048,576 tokens). Por eso el cálculo geométrico vive en `ruta_segura/` y el conocimiento en Chroma.
+
+### Modelo, temperatura y costo por conversación (Clase 2)
+
+- **Modelo:** `gemini-3.1-flash-lite` (ventana de 1M tokens, soporte nativo multimodal y tool-calling).
+- **`temperature=0.0`:** en un protocolo de emergencia se prioriza reproducibilidad y apego literal a las citas y JSON de las tools, evitando creatividad indeseada.
+- **Tarifa oficial verificada (`ai.google.dev`):** **$0.25 / 1M tokens de entrada** y **$1.50 / 1M tokens de salida** (incluidos tokens de razonamiento). Un turno típico con 1–2 llamadas a tools (~2,500 tokens de entrada y ~300 de salida) cuesta **~$0.0011 USD**; una conversación completa de 6 turnos ronda **~$0.006–$0.008 USD**.
+
+### Prompt engineering, `top_k` y fallos semánticos (Clases 3, 4 y 5)
+
+- **System prompt y Few Shot (Clase 3):** `asistente/orquestador.py` define rol, tarea, formato, reglas de datos, desambiguación, ejemplos de conversación, ejemplos de extracción JSON (`EJEMPLOS_EXTRACCION`) y defensa explícita contra *prompt injection*.
+- **Fallo semántico y mitigación (Clase 4):** al consultar `"Mercado de Conocoto"` (que no es un punto seguro de las 30 fichas), los embeddings coseno tienden a devolver `"Parque La Moya (Julio Moreno y Mideros, Conocoto)"` por compartir el sector. Mitigación: `IndiceLugaresParaRutas` exige respaldo léxico en el nombre del candidato para aceptar un resultado de Chroma en la cascada de rutas, delegando direcciones libres al catálogo local (`datos_mapa/catalogo_lugares_chillos.json`) y a Nominatim acotado al `viewbox`.
+- **Selección de `top_k` (Clase 5):**
+  - Normativa (`TOP_K_NORMATIVA = 4` sobre 20 secciones): con `k = 2` preguntas compuestas (p. ej. prioridades + vehículo + abordaje) omitían secciones complementarias; con `k = 4` se mantiene alta precisión y contexto acotado sin ruido.
+  - Lugares (`TOP_K_LUGARES = 5` sobre 30 fichas): con `k = 1` no se detectaban empates para desambiguación; con `k = 5` se comparan los dos mejores candidatos (`UMBRAL_EMPATE` + `AMBIGUEDAD_METROS = 500 m`) y se ofrece contexto útil al usuario.
+- **Comparación de algoritmos:** `ruta_evacuacion` compara obligatoriamente `G_completo` vs. `G_seguro` (reportando `completo_km`, `seguro_km`, `desvio_km` y si cruza Cotopaxi); `ruta_brigada` compara TSP exacto por permutaciones (`n <= 7`) contra la heurística vecino más cercano + 2-opt (`exacto_km`, `heuristica_km`, `ahorro_km`).
+
+---
+
+## 11. Observabilidad y evaluación (Práctica 7)
+
+El proyecto incluye soporte opcional para trazas en **Arize Phoenix**, cálculo de costo por turno/conversación, detección conservadora de *prompt injection* y evaluación **LLM-as-Judge**, sin afectar la ejecución offline ni los tests base cuando Docker o las dependencias opcionales no están presentes.
+
+### Instalación opcional y despliegue local de Phoenix
+
+```bash
+# 1) Instalar dependencias opcionales (separadas de requirements.txt)
+.venv/bin/pip install -r requirements-observabilidad.txt
+
+# 2) Levantar Phoenix local (puertos solo en 127.0.0.1, SQLite persistente)
+docker compose up -d
+curl -fsS http://127.0.0.1:6006/healthz
+```
+
+Activar trazas en `.env`:
+
+```bash
+PHOENIX_ENABLED=1
+PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006
+PHOENIX_PROJECT=ruta-segura
+# PRECIO_ENTRADA_USD_1M=0.25
+# PRECIO_SALIDA_USD_1M=1.50
+```
+
+> **Privacidad y seguridad:** Phoenix expone los puertos `6006` y `4317` únicamente en `127.0.0.1` y los datos del simulacro son ficticios. Si alguna vez se despliega fuera de localhost, activar autenticación con `PHOENIX_ENABLE_AUTH=true` y configurar `PHOENIX_API_KEY`.
+
+### Evaluación LLM-as-Judge y pruebas de observabilidad
+
+```bash
+# Listar los 8 escenarios de control
+.venv/bin/python -m asistente.evaluacion --listar
+
+# Ejecutar la evaluación real con Gemini (guarda JSON en salidas/eval/<timestamp>.json)
+.venv/bin/python -m asistente.evaluacion --correr
+
+# Ejecutar tests offline de observabilidad y seguridad (no requieren Docker ni API key)
+.venv/bin/python -m pytest -q tests/test_costos.py tests/test_telemetria.py tests/test_seguridad.py tests/test_evaluacion.py
+```
+
+- **Trazas:** `app.py` llama `iniciar_phoenix()` antes de importar `asistente.orquestador`, agrupa por sesión (`thread_id`), correlaciona cada turno (`turno_id`) y adjunta `ruta_segura.costo_usd`, tokens y la etiqueta `posible_inyeccion` (sin bloquear el turno).
+- **Barra lateral:** muestra estado de Phoenix, tokens acumulados y costo estimado del hilo (se reinicia con "Nueva conversación").
+
 
 

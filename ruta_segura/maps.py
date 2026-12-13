@@ -6,6 +6,7 @@ escribe un ``.html`` en ``salidas/``. No decide rutas ni cupos.
 
 from __future__ import annotations
 
+import html as _html
 import re
 import unicodedata
 from pathlib import Path
@@ -137,12 +138,14 @@ def agregar_marcador(
     popup: str = "",
     grupo: Optional[FeatureGroup] = None,
 ) -> None:
+    etiqueta_segura = _html.escape(str(etiqueta), quote=True)
+    color_seguro = _html.escape(str(color), quote=True)
     html = (
-        f"<div style='background:{color};color:white;border:2px solid white;"
+        f"<div style='background:{color_seguro};color:white;border:2px solid white;"
         "border-radius:50%;width:26px;height:26px;display:flex;align-items:center;"
         "justify-content:center;font-weight:700;font-size:12px;"
         "box-shadow:0 1px 4px rgba(0,0,0,.45)'>"
-        f"{etiqueta}</div>"
+        f"{etiqueta_segura}</div>"
     )
     marcador = folium.Marker(
         location=[lat, lon],
@@ -278,9 +281,9 @@ def dibujar_evacuacion(
         color="#1d4ed8",
         tooltip="Origen",
         popup=(
-            f"<b>{nombre_origen}</b><br>"
+            f"<b>{_html.escape(str(nombre_origen), quote=True)}</b><br>"
             f"Origen: {lat:.6f}, {lon:.6f}<br>"
-            f"Fuente: {fuente}<br>"
+            f"Fuente: {_html.escape(str(fuente), quote=True)}<br>"
             f"Dentro de Cotopaxi: {'sí' if dentro_amenaza else 'no'}"
         ),
     )
@@ -292,9 +295,10 @@ def dibujar_evacuacion(
         color="#15803d",
         tooltip=destino.nombre,
         popup=(
-            f"<b>{destino.id} — {destino.nombre}</b><br>"
+            f"<b>{_html.escape(str(destino.id), quote=True)} — "
+            f"{_html.escape(str(destino.nombre), quote=True)}</b><br>"
             f"Cupo restante: {cupo_restante}<br>"
-            f"{destino.direccion}"
+            f"{_html.escape(str(destino.direccion), quote=True)}"
         ),
     )
     ajustar_limites(mapa, coords_segura + coords_completo)
@@ -342,9 +346,11 @@ def dibujar_brigada(
         for parada in plan.paradas:
             persona = parada.persona
             popup = (
-                f"<b>{plan.numero}.{parada.orden} {persona.nombre}</b><br>"
-                f"Condición: {persona.condicion}<br>"
-                f"Dirección/referencia: {persona.direccion or '—'}"
+                f"<b>{plan.numero}.{parada.orden} "
+                f"{_html.escape(str(persona.nombre), quote=True)}</b><br>"
+                f"Condición: {_html.escape(str(persona.condicion), quote=True)}<br>"
+                f"Dirección/referencia: "
+                f"{_html.escape(str(persona.direccion or '—'), quote=True)}"
             )
             if parada.access.inside_threat:
                 popup += (

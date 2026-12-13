@@ -135,9 +135,14 @@ def _como_lista(personas: Any) -> list[dict[str, Any]]:
 
 
 def _expandir_personas(personas: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Expande ``cantidad`` (p. ej. 'Familia Cando (3)') en personas."""
+    """Expande ``cantidad`` (p. ej. 'Familia Cando (3)') respetando ``sillas_ruedas``."""
     expandidas: list[dict[str, Any]] = []
-    for p in personas:
+    conteo_nombres: dict[str, int] = {}
+    for idx_fila, p in enumerate(personas, start=1):
+        base_nombre = str(p.get("nombre") or f"Grupo {idx_fila}")
+        conteo_nombres[base_nombre] = conteo_nombres.get(base_nombre, 0) + 1
+
+    for idx_fila, p in enumerate(personas, start=1):
         cantidad_raw = p.get("cantidad")
         if cantidad_raw in (None, ""):
             cantidad_raw = p.get("cantidad_personas", 1)
@@ -146,13 +151,43 @@ def _expandir_personas(personas: list[dict[str, Any]]) -> list[dict[str, Any]]:
         except (TypeError, ValueError):
             cantidad = 1
         cantidad = max(1, cantidad)
+
+        sillas_raw = p.get("sillas_ruedas")
+        sillas_explicito = sillas_raw not in (None, "")
+        try:
+            sillas = max(0, min(cantidad, int(sillas_raw))) if sillas_explicito else None
+        except (TypeError, ValueError):
+            sillas_explicito = False
+            sillas = None
+
+        cond_original = str(p.get("condicion") or "ninguna")
+        cond_lower = cond_original.lower()
+        tiene_marca_silla = (
+            "silla" in cond_lower or "wheelchair" in cond_lower or "ruedas" in cond_lower
+        )
+        base_nombre = str(p.get("nombre") or f"Grupo {idx_fila}")
+        grupo_id = (
+            f"{base_nombre} #{idx_fila}"
+            if conteo_nombres.get(base_nombre, 0) > 1
+            else base_nombre
+        )
+
         for i in range(cantidad):
             q = dict(p)
             q.pop("cantidad", None)
             q.pop("cantidad_personas", None)
-            q["_grupo"] = str(p.get("nombre") or f"Grupo {i + 1}")
+            q.pop("sillas_ruedas", None)
+            q["_grupo"] = grupo_id
             if cantidad > 1:
                 q["nombre"] = f"{p.get('nombre', 'Persona')} ({i + 1}/{cantidad})"
+
+            if sillas is not None:
+                if i < sillas:
+                    q["condicion"] = (
+                        cond_original if tiene_marca_silla else "silla de ruedas"
+                    )
+                elif tiene_marca_silla:
+                    q["condicion"] = "acompañante"
             expandidas.append(q)
     return expandidas
 
@@ -165,9 +200,19 @@ def _resolver_punto(
 ) -> GeocodeResult:
     if isinstance(datos, str):
         return geocoder.resolver(datos, permitir_red=usar_red)
+    if not isinstance(datos, dict):
+        return GeocodeResult(
+            ok=False,
+            fuente="datos_invalidos",
+            mensaje="El origen debe ser un texto o un diccionario con nombre/dirección o lat/lon.",
+        )
 
     lat = datos.get("lat", datos.get("latitud"))
     lon = datos.get("lon", datos.get("longitud", datos.get("lng")))
+    if lat == "":
+        lat = None
+    if lon == "":
+        lon = None
     texto = (
         datos.get("direccion")
         or datos.get("direccion_referencia")
@@ -249,12 +294,18 @@ def _vecino_mas_cercano(
 
 
 def _dos_opt(
-    orden: list[int], matrix: list[list[float]], base_idx: int
+    orden: list[int],
+    matrix: list[list[float]],
+    base_idx: int,
+    safe_indices: Optional[list[tuple[SafePoint, int]]] = None,
 ) -> list[int]:
     if len(orden) < 3:
         return orden
 
     def costo(o: list[int]) -> float:
+        if safe_indices is not None:
+            evaluado = _evaluar_orden(o, matrix, safe_indices, base_idx)
+            return evaluado[0] if evaluado is not None else math.inf
         total = 0.0
         anterior = base_idx
         for idx in o:
@@ -301,7 +352,7 @@ def _tsp_con_destino(
                 exacto = (costo, list(perm), destino)
 
     nn = _vecino_mas_cercano(matrix, base_idx, person_indices)
-    nn = _dos_opt(nn, matrix, base_idx)
+    nn = _dos_opt(nn, matrix, base_idx, safe_indices=safe_indices)
     heur = _evaluar_orden(nn, matrix, safe_indices, base_idx)
     heuristico = (heur[0], nn, heur[1]) if heur is not None else None
 
@@ -387,6 +438,13 @@ def _plan_evacuacion(
         )
 
     permitidos = nodos_que_alcazan(seguro, set(destinos.values()))
+    if not permitidos:
+        return _error(
+            "ruta_evacuacion",
+            "sin_ruta",
+            "No encontré una ruta segura desde el origen hasta ningún punto "
+            "seguro con cupo. Revisa el punto de partida o usa otro modo.",
+        )
     acceso = red.resolver_acceso(
         a_pie=a_pie,
         lat=lat,
@@ -466,11 +524,13 @@ def _plan_evacuacion(
         modo = "pie"
     else:
         velocidad = None
-        minutos = path_time_minutes(completo, acceso.pre_path) + path_time_minutes(
-            seguro, ruta_segura
-        )
+        minutos = path_time_minutes(
+            completo, acceso.pre_path, permitir_autopista=False
+        ) + path_time_minutes(seguro, ruta_segura)
         cumple_30 = None
         modo = "vehiculo"
+
+    en_amenaza = bool(resultado.dentro_amenaza or acceso.inside_threat)
 
     # Mapa.
     archivo = maps.dibujar_evacuacion(
@@ -478,7 +538,7 @@ def _plan_evacuacion(
         lat=lat,
         lon=lon,
         fuente=resultado.fuente,
-        dentro_amenaza=bool(resultado.dentro_amenaza),
+        dentro_amenaza=en_amenaza,
         destino=destino,
         cupo_restante=registro.cupo(destino.id),
         coords_segura=path_coords(seguro, ruta_completa),
@@ -514,7 +574,7 @@ def _plan_evacuacion(
             "lon": round(lon, 6),
             "fuente": resultado.fuente,
             "confianza": round(resultado.confianza, 2),
-            "dentro_amenaza": bool(resultado.dentro_amenaza),
+            "dentro_amenaza": en_amenaza,
         },
         "modo": modo,
         "movilidad_reducida": bool(movilidad_reducida),
@@ -543,7 +603,7 @@ def _plan_evacuacion(
 @tool
 def ruta_evacuacion(
     origen: dict,
-    a_pie: bool = True,
+    a_pie: Optional[bool] = True,
     movilidad_reducida: bool = False,
 ) -> str:
     """Ruta segura al punto de evacuación con cupo más cercano.
@@ -560,7 +620,8 @@ def ruta_evacuacion(
         movilidad_reducida: True si usa silla de ruedas o requiere
             acompañamiento (activa 2 km/h y la regla de 1 km).
     """
-    return _json(_plan_evacuacion(origen, bool(a_pie), bool(movilidad_reducida)))
+    modo_pie = a_pie if a_pie is None else bool(a_pie)
+    return _json(_plan_evacuacion(origen, modo_pie, bool(movilidad_reducida)))
 
 
 # ---------------------------------------------------------------------------
@@ -607,11 +668,11 @@ def _plan_brigada(
             or ""
         )
         tiene_coords = (
-            (datos.get("lat") is not None or datos.get("latitud") is not None)
+            (datos.get("lat") not in (None, "") or datos.get("latitud") not in (None, ""))
             and (
-                datos.get("lon") is not None
-                or datos.get("longitud") is not None
-                or datos.get("lng") is not None
+                datos.get("lon") not in (None, "")
+                or datos.get("longitud") not in (None, "")
+                or datos.get("lng") not in (None, "")
             )
         )
         if not tiene_coords and not direccion:
@@ -800,7 +861,7 @@ def _plan_brigada(
         paradas: list[TripStop] = []
         rutas_por_tramo: list[list[int]] = []
         ruta_nodos: list[int] = []
-        pre_tramos: list[dict[str, Any]] = []
+        pre_tramos_por_grupo: dict[str, dict[str, Any]] = {}
 
         nodo_anterior = base_node
         for orden, idx_local in enumerate(orden_local, start=1):
@@ -828,13 +889,17 @@ def _plan_brigada(
                     if persona.es_silla_ruedas
                     else config.VELOCIDAD_PIE_KMH
                 )
-                pre_tramos.append(
-                    {
+                minutos_salida = (acceso.pre_length / 1000.0) / velocidad * 60.0
+                clave_grupo = persona.grupo or persona.nombre
+                previo = pre_tramos_por_grupo.get(clave_grupo)
+                if previo is None or minutos_salida > previo["minutos"]:
+                    pre_tramos_por_grupo[clave_grupo] = {
                         "persona": persona.nombre,
                         "metros": acceso.pre_length,
-                        "minutos": (acceso.pre_length / 1000.0) / velocidad * 60.0,
+                        "minutos": minutos_salida,
                     }
-                )
+
+        pre_tramos = list(pre_tramos_por_grupo.values())
 
         destino_node = nodos[destino_idx]
         try:

@@ -603,8 +603,8 @@ Lee una lista manuscrita de `imagenes/` y devuelve los registros en el esquema
 canónico de `ruta_brigada`.
 
 **Entrada:** `leer_lista_brigada(nombre_imagen: str)`. Solo el nombre de un
-`.png`, `.jpg` o `.jpeg` dentro de `imagenes/`; se rechazan rutas absolutas,
-`..` y otras extensiones.
+`.png`, `.jpg` o `.jpeg` dentro de `imagenes/` o `imagenes/uploads/`; se
+rechazan rutas absolutas, `..` y otras extensiones.
 
 **Salida de éxito:**
 
@@ -718,7 +718,9 @@ Reglas:
 Recupera secciones del protocolo y del plan de brigadas desde Chroma. Un chunk
 por sección numerada (20 en total); devuelve los fragmentos con su cita.
 
-**Entrada:** `consultar_normativa(pregunta: str, *, k: int | None = None)`.
+**Entrada:** `consultar_normativa(pregunta: str)` (la función interna
+`buscar_normativa(pregunta: str, *, k: int | None = None, ...)` acepta `k` y
+`similitud_minima` para diagnóstico y pruebas).
 
 **Salida de éxito:**
 
@@ -754,3 +756,48 @@ Reglas:
 
 **Salida de error:** `pregunta_vacia`, `top_k_invalido`, `configuracion`,
 `coleccion_no_disponible` y `sin_contexto`.
+
+---
+
+## 11. Orquestador y observabilidad (`asistente/orquestador.py`, `telemetria.py`, `costos.py`, `evaluacion.py`, `seguridad.py`)
+
+### 11.1 `enviar_mensaje`
+
+```python
+enviar_mensaje(
+    agente: Any,
+    mensaje: str,
+    thread_id: str,
+    *,
+    callbacks: list[Any] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> Any
+```
+
+Retrocompatible con llamadas posicionales `(agente, mensaje, thread_id)`.
+
+### 11.2 Telemetría, costos y seguridad
+
+- `iniciar_phoenix(*, forzar: bool = False) -> bool`: idempotente; solo activa
+  instrumentación si `PHOENIX_ENABLED=1` y las dependencias de
+  `requirements-observabilidad.txt` están instaladas.
+- `contexto_traza(thread_id, turno_id=None, *, metadata=None, tags=None)`:
+  context manager no-op cuando Phoenix está apagado; cuando está activo agrupa
+  por `session.id = thread_id` y abre span de turno `ruta_segura.turno`.
+- `resumen_costo_turno(mensajes, *, modelo=MODELO_LLM, solo_ultimo_turno=True)`:
+  suma `usage_metadata` de todos los `AIMessage` del turno y aplica la tabla
+  oficial (o `PRECIO_ENTRADA_USD_1M` / `PRECIO_SALIDA_USD_1M`; `"n/d"` si el
+  modelo no tiene tarifa).
+- `detectar_inyeccion(texto) -> dict`: devuelve `posible_inyeccion`, `patrones`
+  y `etiquetas`; solo etiqueta, nunca bloquea.
+
+### 11.3 CLI de evaluación
+
+```bash
+python -m asistente.evaluacion --listar
+python -m asistente.evaluacion --correr [--escenarios id1,id2] [--salida-dir salidas/eval]
+```
+
+Ejecuta los 8 escenarios de control, evalúa factualidad, seguridad y claridad
+con `arize-phoenix-evals>=3` y escribe el reporte JSON en
+`salidas/eval/<timestamp>.json`. Sin cambios en las firmas de las 6 tools.

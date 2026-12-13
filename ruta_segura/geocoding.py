@@ -13,14 +13,17 @@ Nominatim no reemplaza a Chroma: es el respaldo para direcciones libres.
 from __future__ import annotations
 
 import json
+import logging
 import math
+import os
 import re
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import requests
 
@@ -219,21 +222,30 @@ class CatalogoLugares:
             return 0.99
 
         # Contención: "mercado conocoto" dentro de "mercado municipal conocoto".
-        if c_key in t_key or t_key in c_key:
-            ratio = min(len(c_key), len(t_key)) / max(len(c_key), len(t_key))
+        # Evitar que un alias genérico de sector ("conocoto") absorba direcciones
+        # desconocidas más largas ("calle garcia moreno 450 conocoto").
+        tokens_c = set(c_key.split())
+        tokens_t = set(t_key.split())
+        ratio = min(len(c_key), len(t_key)) / max(len(c_key), len(t_key))
+        if c_key in t_key and (len(tokens_c) >= 2 or ratio >= 0.70):
+            contencion = 0.90 + 0.10 * ratio
+        elif t_key in c_key and ratio >= 0.70:
             contencion = 0.90 + 0.10 * ratio
         else:
             contencion = 0.0
 
         secuencia = SequenceMatcher(None, c_key, t_key).ratio()
-        tokens_c = set(c_key.split())
-        tokens_t = set(t_key.split())
         jaccard = (
             len(tokens_c & tokens_t) / len(tokens_c | tokens_t)
             if tokens_c | tokens_t
             else 0.0
         )
-        return max(contencion, secuencia, jaccard * 0.92)
+        fuzzy = (
+            secuencia
+            if (jaccard >= 0.45 or secuencia >= 0.85)
+            else (0.5 * secuencia + 0.5 * jaccard)
+        )
+        return max(contencion, fuzzy, jaccard * 0.92)
 
     def buscar(self, texto: str, limite: int = 5) -> list[dict[str, Any]]:
         candidatos: list[dict[str, Any]] = []
@@ -278,9 +290,18 @@ class CatalogoLugares:
                 "fuente": candidato.get("fuente", "nominatim"),
             }
             self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            self.cache_path.write_text(
-                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+            contenido = json.dumps(data, ensure_ascii=False, indent=2)
+            fd, tmp_name = tempfile.mkstemp(
+                prefix=".cache_geo_", suffix=".tmp", dir=self.cache_path.parent
             )
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(contenido)
+                os.replace(tmp_path, self.cache_path)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
             self._cargar()
 
 
@@ -312,18 +333,34 @@ class ChromaPlaceIndex:
     def buscar(self, texto: str) -> list[dict[str, Any]]:
         if self.collection is None:
             return []
+        metadatas: list[dict[str, Any]] = []
+        distances: list[float] = []
+        documentos: list[str] = []
+
         try:
-            res = self.collection.query(
-                query_texts=[texto],
-                n_results=self.n_results,
-                include=["metadatas", "documents", "distances"],
+            if hasattr(self.collection, "similarity_search_with_score"):
+                resultados = self.collection.similarity_search_with_score(
+                    texto, k=self.n_results
+                )
+                for doc, dist in resultados:
+                    metadatas.append(dict(getattr(doc, "metadata", None) or {}))
+                    documentos.append(str(getattr(doc, "page_content", "") or ""))
+                    distances.append(float(dist))
+            else:
+                res = self.collection.query(
+                    query_texts=[texto],
+                    n_results=self.n_results,
+                    include=["metadatas", "documents", "distances"],
+                )
+                metadatas = (res.get("metadatas") or [[]])[0]
+                distances = (res.get("distances") or [[]])[0]
+                documentos = (res.get("documents") or [[]])[0]
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "ChromaPlaceIndex.buscar falló para %r: %s", texto, exc
             )
-        except Exception:
             return []
 
-        metadatas = (res.get("metadatas") or [[]])[0]
-        distances = (res.get("distances") or [[]])[0]
-        documentos = (res.get("documents") or [[]])[0]
         candidatos: list[dict[str, Any]] = []
         for i, meta in enumerate(metadatas):
             meta = meta or {}
@@ -639,6 +676,7 @@ class Geocoder:
                     "confianza": round(min(0.99, confianza), 3),
                     "display_name": str(r.get("display_name", consulta)),
                     "importance": importancia,
+                    "_raw": r,
                 }
             )
         candidatos.sort(key=lambda c: c["confianza"], reverse=True)
@@ -668,7 +706,8 @@ class Geocoder:
             candidatos = self._candidatos_nominatim(resultados, texto)
             if not candidatos:
                 continue
-            if sector and not self._resultado_en_sector(resultados[0], sector):
+            top_raw = candidatos[0].get("_raw") or {}
+            if sector and not self._resultado_en_sector(top_raw, sector):
                 # Guardar como respaldo y probar una variante más general.
                 respaldo = respaldo or candidatos
                 continue
@@ -679,7 +718,20 @@ class Geocoder:
             return resultado
 
         if respaldo:
-            return self._elegir_candidato(respaldo, texto)
+            return GeocodeResult(
+                ok=False,
+                fuente="desambiguacion",
+                mensaje=(
+                    f"Los resultados de Nominatim para «{texto}» no coinciden "
+                    f"con el sector «{sector}». Confirma cuál ubicación usar "
+                    "o da una referencia más específica."
+                ),
+                necesita_desambiguacion=True,
+                candidatos=[
+                    {k: v for k, v in c.items() if k != "_raw"}
+                    for c in respaldo[:5]
+                ],
+            )
         return GeocodeResult(
             ok=False,
             fuente="nominatim_sin_resultado",
@@ -725,6 +777,12 @@ class Geocoder:
                     fuente="datos_invalidos",
                     mensaje="lat y lon deben ser números.",
                 )
+            if not (math.isfinite(lat_f) and math.isfinite(lon_f)):
+                return GeocodeResult(
+                    ok=False,
+                    fuente="datos_invalidos",
+                    mensaje="lat y lon deben ser números finitos.",
+                )
             if not config.dentro_bbox(lat_f, lon_f):
                 return self._fuera_bbox(lat_f, lon_f)
             return GeocodeResult(
@@ -739,14 +797,13 @@ class Geocoder:
                 dentro_amenaza=self.threat.contiene(lat_f, lon_f),
             )
 
+        texto = str(texto or "").strip()
         if not texto:
             return GeocodeResult(
                 ok=False,
                 fuente="datos_incompletos",
                 mensaje="Falta el lugar de origen: indica una dirección o (lat, lon).",
             )
-
-        texto = str(texto).strip()
 
         # 1b. Texto con formato "lat, lon".
         m = self._directas_re.match(texto.replace(";", ","))
@@ -790,3 +847,12 @@ class Geocoder:
 
         # 4. Nominatim acotado al viewbox.
         return self._buscar_nominatim(texto, permitir_red=usar_red)
+
+    def resolver_lote(
+        self,
+        textos: Iterable[str],
+        *,
+        permitir_red: Optional[bool] = None,
+    ) -> list[GeocodeResult]:
+        """Resuelve una lista de textos manteniendo la misma política de red."""
+        return [self.resolver(t, permitir_red=permitir_red) for t in textos]

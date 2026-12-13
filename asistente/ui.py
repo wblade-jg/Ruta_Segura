@@ -107,6 +107,11 @@ def extraer_mapa(mensajes: Iterable[Any]) -> str | None:
     return None
 
 
+def extraer_mapa_turno(mensajes: Iterable[Any]) -> str | None:
+    """Busca un mapa generado por una tool únicamente en el último turno."""
+    return extraer_mapa(_mensajes_del_turno(mensajes))
+
+
 def _mensajes_del_turno(mensajes: Iterable[Any]) -> list[Any]:
     """Devuelve los mensajes posteriores al último mensaje del usuario."""
     lista = list(mensajes or [])
@@ -415,6 +420,7 @@ def leer_mapa_html(ruta: str | Path, *, base: Path | str | None = None) -> str:
 __all__ = [
     "extraer_eventos_turno",
     "extraer_mapa",
+    "extraer_mapa_turno",
     "guardar_imagen_subida",
     "leer_imagen_bytes",
     "leer_mapa_html",

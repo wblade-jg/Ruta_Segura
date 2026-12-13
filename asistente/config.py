@@ -32,6 +32,13 @@ CHROMA_NORMATIVA_DIR = CHROMA_DIR / "normativa"
 CHROMA_LUGARES_DIR = CHROMA_DIR / "lugares"
 COLECCION_NORMATIVA = "normativa"
 COLECCION_LUGARES = "lugares"
+EVAL_DIR = BASE_DIR / "salidas" / "eval"
+
+# ---------------------------------------------------------------------------
+# Observabilidad (Phoenix, opcional)
+# ---------------------------------------------------------------------------
+PHOENIX_PROJECT_DEFAULT = "ruta-segura"
+PHOENIX_ENDPOINT_DEFAULT = "http://localhost:6006"
 
 # ---------------------------------------------------------------------------
 # Modelos y parámetros de recuperación
@@ -128,6 +135,35 @@ def crear_cliente_chroma(directorio: Path | str = CHROMA_DIR) -> Any:
     return PersistentClient(path=str(ruta))
 
 
+def phoenix_habilitado() -> bool:
+    """True si ``PHOENIX_ENABLED`` activa la telemetría opcional."""
+    cargar_entorno()
+    valor = os.getenv("PHOENIX_ENABLED", "").strip().lower()
+    return valor in {"1", "true", "yes", "si", "sí", "on"}
+
+
+def phoenix_project() -> str:
+    """Nombre del proyecto en Phoenix (por defecto ``ruta-segura``)."""
+    cargar_entorno()
+    return os.getenv("PHOENIX_PROJECT", "").strip() or PHOENIX_PROJECT_DEFAULT
+
+
+def phoenix_endpoint() -> str:
+    """URL base del colector Phoenix (por defecto ``http://localhost:6006``)."""
+    cargar_entorno()
+    return (
+        os.getenv("PHOENIX_COLLECTOR_ENDPOINT", "").strip()
+        or PHOENIX_ENDPOINT_DEFAULT
+    )
+
+
+def phoenix_api_key() -> str | None:
+    """Devuelve ``PHOENIX_API_KEY`` si está configurada; nunca la imprime."""
+    cargar_entorno()
+    valor = os.getenv("PHOENIX_API_KEY", "").strip()
+    return valor or None
+
+
 __all__ = [
     "AVISO_ACADEMICO",
     "BASE_CONOCIMIENTO",
@@ -139,10 +175,13 @@ __all__ = [
     "ConfiguracionError",
     "ENV_EXAMPLE",
     "ENV_FILE",
+    "EVAL_DIR",
     "FICHAS_PUNTOS_SEGUROS",
     "IMAGENES",
     "MODELO_EMBEDDINGS",
     "MODELO_LLM",
+    "PHOENIX_ENDPOINT_DEFAULT",
+    "PHOENIX_PROJECT_DEFAULT",
     "REGISTRO_EVACUADOS",
     "TEMPERATURA_LLM",
     "TOP_K_LUGARES",
@@ -152,4 +191,8 @@ __all__ = [
     "crear_embeddings",
     "crear_llm",
     "obtener_api_key",
+    "phoenix_api_key",
+    "phoenix_endpoint",
+    "phoenix_habilitado",
+    "phoenix_project",
 ]

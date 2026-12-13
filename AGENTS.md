@@ -67,7 +67,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# Suite completa (motor + agentes + interfaz, sin integraciones)
+# Suite completa (motor + agentes + interfaz + observabilidad, sin integraciones)
 python -m pytest -q
 
 # Tests solo del motor
@@ -79,6 +79,12 @@ streamlit run app.py
 # Reconstrucción de colecciones Chroma
 python -m asistente.normativa --reconstruir
 python -m asistente.lugares --reconstruir
+
+# Observabilidad opcional (Práctica 7)
+pip install -r requirements-observabilidad.txt
+docker compose up -d
+python -m asistente.evaluacion --listar
+python -m asistente.evaluacion --correr
 ```
 
 Los mapas se guardan en `salidas/*.html`. La API key va en `.env`
@@ -95,16 +101,24 @@ ruta_segura/              Motor de rutas (fuente única)
 └── maps.py               Mapas Folium con aviso académico
 
 asistente/                Capa de agentes (implementada)
-├── config.py             Modelo, embeddings, rutas de Chroma, aviso
+├── config.py             Modelo, embeddings, rutas de Chroma, Phoenix y aviso
+├── chroma_utils.py       Construcción y caché compartida de colecciones Chroma
 ├── normativa.py          Agente 1: Chroma por sección + tool de consulta
 ├── lugares.py            Agente 2: Chroma por ficha + tool de búsqueda
 ├── rutas.py              Envoltura de las tools de ruta_segura
 ├── multimodal.py         Agente 4: lista manuscrita con Gemini visión
 ├── accion.py             Agente 5: registro validado + cupos
-├── ui.py                 Helpers puros de la interfaz (mapa, uploads)
+├── ui.py                 Helpers puros de la interfaz (mapa, cupos, uploads)
+├── ui_components.py      Componentes visuales y estilos de Streamlit
+├── telemetria.py         Telemetría opcional Arize Phoenix / OpenInference
+├── costos.py             Tokens y costo USD por turno y conversación
+├── evaluacion.py         Escenarios de control y evaluación LLM-as-Judge
+├── seguridad.py          Detector conservador de prompt injection (etiquetado)
 └── orquestador.py        create_agent + InMemorySaver + tools
 
 app.py                    Interfaz Streamlit (entrypoint oficial)
+docker-compose.yml        Phoenix local (127.0.0.1:6006, SQLite persistente)
+requirements-observabilidad.txt  Dependencias opcionales de Phoenix/evals
 tests/                    Tests del motor, agentes e interfaz
 datos_mapa/               Fichas, grafos, zonas, catálogo y caché
 base_conocimiento/        Documentos ficticios del protocolo (no modificar)

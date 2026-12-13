@@ -165,6 +165,8 @@ def test_app_nueva_conversacion_reinicia_estado(
     assert at.session_state["mensajes"] == []
     assert at.session_state["ultimo_mapa"] is None
     assert at.session_state["imagen_adjunta"] is None
+    assert "upload_firma" not in at.session_state
+    assert at.session_state["uploader_key"] == 1
 
 
 def test_app_reiniciar_cupos_muestra_toast(
@@ -206,3 +208,33 @@ def test_app_analizar_lista_usa_pending_prompt(
     assert "leer_lista_brigada" in llamadas[0][0]
     assert "sesion_lista_brigada_conocoto.png" in llamadas[0][0]
     assert "ruta_brigada" in llamadas[0][0]
+
+
+def test_app_acumula_costo_y_lo_reinicia_en_nueva_conversacion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _con_usage(_agente: Any, texto: str, _thread: str) -> dict[str, Any]:
+        return {
+            "messages": [
+                AIMessage(
+                    content=f"Respuesta a: {texto}",
+                    usage_metadata={
+                        "input_tokens": 1000,
+                        "output_tokens": 200,
+                        "total_tokens": 1200,
+                    },
+                )
+            ]
+        }
+
+    _preparar_entorno_fake(monkeypatch, respuesta_fn=_con_usage)
+    at = AppTest.from_file(str(APP)).run(timeout=120)
+    at.chat_input[0].set_value("¿Qué llevo en la mochila?").run(timeout=120)
+
+    assert not at.exception
+    assert at.session_state["costo_total"]["total_tokens"] == 1200
+    assert at.session_state["costo_total"]["costo_usd"] > 0
+
+    btn_nueva = next(b for b in at.sidebar.button if b.label == "Nueva conversación")
+    btn_nueva.click().run(timeout=120)
+    assert at.session_state["costo_total"]["total_tokens"] == 0

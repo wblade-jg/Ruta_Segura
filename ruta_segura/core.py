@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 import math
+import os
+from os import replace as _os_replace
 import re
+import tempfile
 import threading
 import unicodedata
 from dataclasses import dataclass, field
@@ -185,6 +188,12 @@ class SafePoint:
     # El cupo actualizado siempre viene de SafePointRegistry.cupo().
     cupo_disponible: Optional[int] = None
 
+    @property
+    def cupo(self) -> int:
+        if self.cupo_disponible is None:
+            return self.capacidad
+        return max(0, int(self.cupo_disponible))
+
 @dataclass
 class Persona:
     nombre: str
@@ -273,15 +282,15 @@ class ThreatZones:
         self._cotopaxi_prep = prep(self.cotopaxi)
 
     def contiene(self, lat: float, lon: float) -> bool:
-        return bool(self.cotopaxi.intersects(Point(lon, lat)))
+        return bool(self._cotopaxi_prep.intersects(Point(lon, lat)))
 
     def punto_dentro(self, punto: Point) -> bool:
-        return bool(self.cotopaxi.intersects(punto))
+        return bool(self._cotopaxi_prep.intersects(punto))
 
     def distancia_m(self, lat: float, lon: float) -> float:
         """Distancia aproximada al borde de Cotopaxi (0 si está dentro)."""
         p = Point(lon, lat)
-        if self.cotopaxi.intersects(p):
+        if self._cotopaxi_prep.intersects(p):
             return 0.0
         return float(self.cotopaxi.distance(p) * 111_320.0)
 
@@ -378,25 +387,33 @@ class SafePointRegistry:
             return
         try:
             data = json.loads(self._estado_path.read_text(encoding="utf-8"))
-            ocupados = data.get("ocupados", {})
+            ocupados = data.get("ocupados", {}) if isinstance(data, dict) else {}
             if isinstance(ocupados, dict):
                 self._ocupados = {
-                    str(k): int(v)
+                    str(k): max(0, int(v))
                     for k, v in ocupados.items()
-                    if str(k) in self._por_id
+                    if str(k) in self._por_id and v is not None
                 }
-        except (ValueError, OSError):
+        except (TypeError, ValueError, OSError):
             self._ocupados = {}
 
     def _guardar_estado(self) -> None:
         with self._lock:
             self._estado_path.parent.mkdir(parents=True, exist_ok=True)
-            self._estado_path.write_text(
-                json.dumps(
-                    {"ocupados": self._ocupados}, ensure_ascii=False, indent=2
-                ),
-                encoding="utf-8",
+            contenido = json.dumps(
+                {"ocupados": self._ocupados}, ensure_ascii=False, indent=2
             )
+            fd, tmp_name = tempfile.mkstemp(
+                prefix=".estado_cupos_", suffix=".tmp", dir=self._estado_path.parent
+            )
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(contenido)
+                _os_replace(tmp_path, self._estado_path)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
 
     def ocupados(self, punto_id: str) -> int:
         with self._lock:
@@ -422,25 +439,44 @@ class SafePointRegistry:
         )
 
     def ocupar(self, punto_id: str, personas: int = 1) -> bool:
+        if punto_id not in self._por_id:
+            raise KeyError(f"Punto seguro desconocido: {punto_id}")
         if personas <= 0:
             return True
         with self._lock:
             if self.cupo(punto_id) < personas:
                 return False
+            previo = dict(self._ocupados)
             self._ocupados[punto_id] = self.ocupados(punto_id) + personas
-            self._guardar_estado()
+            try:
+                self._guardar_estado()
+            except OSError:
+                self._ocupados = previo
+                raise
             return True
 
     def liberar(self, punto_id: str, personas: int = 1) -> None:
+        if punto_id not in self._por_id:
+            raise KeyError(f"Punto seguro desconocido: {punto_id}")
         with self._lock:
+            previo = dict(self._ocupados)
             actual = self.ocupados(punto_id)
             self._ocupados[punto_id] = max(0, actual - max(0, personas))
-            self._guardar_estado()
+            try:
+                self._guardar_estado()
+            except OSError:
+                self._ocupados = previo
+                raise
 
     def reiniciar_cupos(self) -> None:
         with self._lock:
+            previo = dict(self._ocupados)
             self._ocupados = {}
-            self._guardar_estado()
+            try:
+                self._guardar_estado()
+            except OSError:
+                self._ocupados = previo
+                raise
 
     def candidatos(self, requerir_cupo: bool = True) -> list[SafePoint]:
         """Puntos dentro del bbox, fuera de Cotopaxi y con cupo."""

@@ -1,0 +1,16 @@
+services:
+  phoenix:
+    image: arizephoenix/phoenix:22.0.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6006:6006"   # UI + OTLP HTTP
+      - "127.0.0.1:4317:4317"   # OTLP gRPC
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+      PHOENIX_ENABLE_AUTH: "false"
+      PHOENIX_TELEMETRY_ENABLED: "false"
+    volumes:
+      - phoenix_data:/mnt/data
+
+volumes:
+  phoenix_data:

@@ -203,7 +203,7 @@ def _leer_contenido(ruta: Path) -> str | None:
         return ruta.read_text(encoding="utf-8")
     except FileNotFoundError:
         return ""
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
 
 
@@ -386,14 +386,19 @@ def registrar_evacuado_datos(
         try:
             os.replace(temporal, ruta)
         except OSError as exc:
-            registro_actual.liberar(destino.id, 1)
-            temporal.unlink(missing_ok=True)
+            detalle = str(exc)
+            try:
+                registro_actual.liberar(destino.id, 1)
+            except Exception as rollback_exc:
+                detalle = f"{detalle}; fallo al revertir cupo: {rollback_exc}"
+            finally:
+                temporal.unlink(missing_ok=True)
             return _error(
                 "registrar_evacuado",
                 "error_escritura",
                 f"No pude guardar {_ruta_relativa(ruta)}. "
                 "Se revirtió el descuento de cupo.",
-                detalle=str(exc),
+                detalle=detalle,
             )
 
         cupo_final = registro_actual.cupo(destino.id)

@@ -175,8 +175,8 @@ code, pre, .rs-mono {
     background: var(--rs-red);
 }
 
-/* Aviso académico discreto pero siempre visible */
-[data-testid="stAlert"] {
+/* Aviso académico discreto pero siempre visible (solo alertas de advertencia) */
+[data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) {
     border-radius: var(--rs-radius-sm) !important;
     border: 1px solid var(--rs-amber-border) !important;
     border-left: 3px solid var(--rs-amber) !important;
@@ -186,7 +186,7 @@ code, pre, .rs-mono {
     margin-bottom: 0.9rem !important;
 }
 
-[data-testid="stAlert"] p {
+[data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) p {
     font-size: 0.83rem !important;
     line-height: 1.45 !important;
     color: #78350F !important;
@@ -1025,7 +1025,7 @@ def _html_ruta_evacuacion(ev: dict[str, Any]) -> str:
 
     desvio = comp.get("desvio_km")
     if isinstance(desvio, (int, float)):
-        desvio_txt = f"+{desvio:.2f} km" if desvio > 0 else "0.00 km"
+        desvio_txt = f"{desvio:+.2f} km" if desvio != 0 else "0.00 km"
     else:
         desvio_txt = "—"
     cruza_comp = comp.get("completo_cruza_cotopaxi")

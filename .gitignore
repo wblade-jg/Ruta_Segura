@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 salidas/*.html
 salidas/estado_cupos.json
+salidas/eval/
 registro_evacuados.txt
 imagenes/uploads/
 chroma_db/
