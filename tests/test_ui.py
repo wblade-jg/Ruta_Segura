@@ -55,6 +55,67 @@ def test_hide_map_references_preserves_rest_of_response(
     assert ui.hide_map_references(text) == expected
 
 
+def test_clean_chat_html_replaces_line_breaks_and_inline_tags() -> None:
+    text = "Listo.<br>Total: <b>8</b> personas."
+
+    assert ui.clean_chat_html(text) == "Listo.\nTotal: 8 personas."
+
+
+def test_clean_chat_html_flattens_tables_into_readable_rows() -> None:
+    text = (
+        "<table><thead><tr><th>Nombre</th><th>Cantidad</th></tr></thead>"
+        "<tbody><tr><td>Rosa Quishpe</td><td>1</td></tr>"
+        "<tr><td>Familia Cando</td><td>3</td></tr></tbody></table>"
+    )
+
+    assert ui.clean_chat_html(text) == (
+        "Nombre | Cantidad\nRosa Quishpe | 1\nFamilia Cando | 3"
+    )
+
+
+def test_clean_chat_html_drops_script_and_decodes_entities() -> None:
+    text = "Hola<script>alert('x')</script> &lt;strong&gt;mundo&lt;/strong&gt;."
+
+    assert ui.clean_chat_html(text) == "Hola mundo."
+
+
+def test_clean_chat_html_preserves_plain_text_comparisons_and_ids() -> None:
+    text = "El límite es < 30 min y el punto <PS-28> está disponible."
+
+    assert ui.clean_chat_html(text) == text
+
+
+def test_clean_chat_html_leaves_markdown_tables_intact() -> None:
+    text = "| Nombre | Cantidad |\n| --- | --- |\n| Rosa | 1 |"
+
+    assert ui.clean_chat_html(text) == text
+
+
+def test_clean_chat_html_preserves_code_fences_and_inline_code() -> None:
+    text = "Ejemplo:\n```html\n<div>hola</div>\n```\nY `<br>` en línea."
+
+    assert ui.clean_chat_html(text) == text
+
+
+def test_clean_chat_html_decodes_entities_even_without_literal_tags() -> None:
+    text = "Hola &lt;b&gt;mundo&lt;/b&gt;."
+
+    assert ui.clean_chat_html(text) == "Hola mundo."
+
+
+def test_clean_chat_html_cleans_non_breaking_spaces() -> None:
+    text = "Total&nbsp;8&nbsp;personas y el límite es < 30 min."
+
+    assert ui.clean_chat_html(text) == "Total 8 personas y el límite es < 30 min."
+
+
+def test_clean_chat_html_is_idempotent() -> None:
+    text = "<table><tr><td>A</td><td>B</td></tr></table><br>fin"
+    una_vez = ui.clean_chat_html(text)
+
+    assert ui.clean_chat_html(una_vez) == una_vez
+
+
 def test_extract_map_path_picks_last_ok_tool() -> None:
     messages = [
         ToolMessage(

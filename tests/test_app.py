@@ -98,6 +98,23 @@ def test_app_chat_muestra_respuesta_y_garantiza_aviso(
     assert "ECU 911" in messages[1]["content"]
 
 
+def test_app_guarda_respuesta_cruda_y_limpia_el_html_al_renderizar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _con_html(_agente: Any, _texto: str, _thread: str) -> dict[str, Any]:
+        return {"messages": [AIMessage(content="Total:<br><b>8</b> personas.")]}
+
+    _preparar_entorno_fake(monkeypatch, respuesta_fn=_con_html)
+    at = AppTest.from_file(str(APP)).run(timeout=120)
+    at.chat_input[0].set_value("¿Cuántas personas?").run(timeout=120)
+
+    assert not at.exception
+    contenido = at.session_state["messages"][1]["content"]
+    assert "<br><b>8</b>" in contenido
+    assert "Ejercicio académico" in contenido
+    assert any("Total:\n8 personas." in m.value for m in at.markdown)
+
+
 def test_app_renderiza_mapa_en_panel_lateral(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

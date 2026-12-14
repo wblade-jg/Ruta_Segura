@@ -48,6 +48,7 @@ from asistente.orchestrator import (  # noqa: E402
 )
 from asistente.security import detect_injection  # noqa: E402
 from asistente.ui import (  # noqa: E402
+    clean_chat_html,
     extract_turn_events,
     extract_turn_map_path,
     get_last_response,
@@ -169,8 +170,7 @@ def _process_turn(agent: Any, text: str) -> None:
                 )
 
             response_text = ensure_academic_notice(
-                hide_map_references(get_last_response(result))
-                or "(sin respuesta)"
+                get_last_response(result) or "(sin respuesta)"
             )
 
         st.session_state.last_cost = turn_cost
@@ -183,7 +183,7 @@ def _process_turn(agent: Any, text: str) -> None:
         if map_path:
             st.session_state.latest_map_path = map_path
 
-        st.markdown(response_text)
+        st.markdown(clean_chat_html(hide_map_references(response_text)))
         msg_idx = len(st.session_state.messages)
         render_turn_cards(
             events,
@@ -215,7 +215,9 @@ def _render_history() -> None:
         with st.chat_message(role):
             content = message.get("content", "")
             st.markdown(
-                hide_map_references(content) if role == "assistant" else content
+                clean_chat_html(hide_map_references(content))
+                if role == "assistant"
+                else content
             )
             if role == "assistant":
                 selected_prompt = render_turn_cards(

@@ -8,6 +8,7 @@ helpers se pueden probar sin navegador ni API key.
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from pathlib import Path
@@ -47,6 +48,95 @@ def hide_map_references(text: str) -> str:
     text = _MAP_INVITE_RE.sub("", text)
     text = _MAP_LINK_RE.sub("", text)
     return re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", text).strip()
+
+
+_SCRIPT_STYLE_RE = re.compile(
+    r"<\s*(?:script|style)\b[^>]*>.*?<\s*/\s*(?:script|style)\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_TABLE_RE = re.compile(
+    r"<\s*table\b[^>]*>(.*?)<\s*/\s*table\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_TABLE_ROW_RE = re.compile(
+    r"<\s*tr\b[^>]*>(.*?)<\s*/\s*tr\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_TABLE_CELL_RE = re.compile(
+    r"<\s*(?:td|th)\b[^>]*>(.*?)<\s*/\s*(?:td|th)\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_TABLE_TAG_RE = re.compile(
+    r"<\s*/?\s*(?:table|thead|tbody|tfoot|caption|tr|td|th)\b[^<>]*>",
+    re.IGNORECASE,
+)
+_BR_TAG_RE = re.compile(r"<\s*br\s*/?\s*>", re.IGNORECASE)
+_BLOCK_TAG_RE = re.compile(
+    r"<\s*/?\s*(?:p|div|li|ul|ol|h[1-6]|blockquote|section|article|"
+    r"header|footer|pre|hr)\b[^<>]*>",
+    re.IGNORECASE,
+)
+_HTML_TAG_RE = re.compile(
+    r"<\s*/?\s*(?:a|abbr|b|big|blockquote|br|caption|center|code|div|em|"
+    r"figcaption|figure|font|footer|h[1-6]|header|hr|i|img|li|link|meta|ol|"
+    r"p|pre|script|section|small|span|strong|style|sub|sup|table|tbody|td|"
+    r"tfoot|th|thead|tr|u|ul)\b[^<>]*>",
+    re.IGNORECASE,
+)
+_FENCE_RE = re.compile(r"```.*?```|`[^`\n]+`", re.DOTALL)
+
+
+def _table_to_text(match: re.Match[str]) -> str:
+    """Convierte una tabla HTML del modelo en filas de texto separadas por ``|``."""
+    rows: list[str] = []
+    for row_html in _TABLE_ROW_RE.findall(match.group(1)):
+        cells = []
+        for cell_html in _TABLE_CELL_RE.findall(row_html):
+            cell_text = _BR_TAG_RE.sub(" ", cell_html)
+            cell_text = _HTML_TAG_RE.sub("", cell_text)
+            cells.append(re.sub(r"\s+", " ", cell_text).strip())
+        if cells:
+            rows.append(" | ".join(cells))
+    if not rows:
+        return "\n"
+    return "\n" + "\n".join(rows) + "\n"
+
+
+def clean_chat_html(text: str) -> str:
+    """Convierte el HTML que a veces escribe el modelo en texto para el chat.
+
+    Streamlit escapa el HTML por seguridad (``unsafe_allow_html=False``), así
+    que una respuesta con ``<br>`` o ``<table>`` se vería como código crudo.
+    Aquí se eliminan las etiquetas conservando su contenido: los saltos se
+    vuelven saltos de línea, las tablas se aplanan a filas legibles y se
+    descarta el contenido de ``script`` y ``style``. Las comparaciones
+    (``< 30 min``) y los identificadores entre ángulos (``<PS-28>``) se dejan
+    intactos, igual que el código entre comillas invertidas.
+    """
+    if not text or not re.search(r"[<&]", text):
+        return text
+
+    bloques: list[str] = []
+
+    def _guardar_bloque(match: re.Match[str]) -> str:
+        bloques.append(match.group(0))
+        return f"\x00{len(bloques) - 1}\x00"
+
+    cleaned = _FENCE_RE.sub(_guardar_bloque, text)
+    cleaned = html.unescape(cleaned)
+    cleaned = _SCRIPT_STYLE_RE.sub("", cleaned)
+    cleaned = _TABLE_RE.sub(_table_to_text, cleaned)
+    cleaned = _BR_TAG_RE.sub("\n", cleaned)
+    cleaned = _TABLE_TAG_RE.sub("", cleaned)
+    cleaned = _BLOCK_TAG_RE.sub("\n", cleaned)
+    cleaned = _HTML_TAG_RE.sub("", cleaned)
+
+    cleaned = cleaned.replace("\xa0", " ")
+    cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    for indice, bloque in enumerate(bloques):
+        cleaned = cleaned.replace(f"\x00{indice}\x00", bloque)
+    return cleaned.strip()
 
 
 def extract_text_from_content(content: Any) -> str:
@@ -446,6 +536,7 @@ def read_map_html(map_path: str | Path, *, base_dir: Path | str | None = None) -
 
 
 __all__ = [
+    "clean_chat_html",
     "extract_map_path",
     "extract_text_from_content",
     "extract_turn_events",
