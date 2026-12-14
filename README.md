@@ -438,6 +438,8 @@ python -m pytest -q -m integration tests/test_orchestrator.py
 
 ### Arquitectura del sistema
 
+![Flujo de Streamlit al orquestador, sus seis herramientas y los resultados en tarjetas y mapas](docs/arquitectura_ruta_segura.png)
+
 ```text
 Usuario (Streamlit app.py) ──► Orquestador (create_agent + Gemini + InMemorySaver)
                                   ├── Normativa   (Chroma coseno: base_conocimiento/, 20 secciones)
