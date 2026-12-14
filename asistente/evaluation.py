@@ -1,6 +1,6 @@
 """Evaluación LLM-as-Judge y escenarios de control (bonus Práctica 7).
 
-Ejecuta los 8 escenarios de control definidos en ``PLAN_OBSERVABILIDAD.md``,
+Ejecuta los 8 escenarios de control del proyecto,
 evalúa factualidad, seguridad y claridad con ``arize-phoenix-evals`` (o con
 evaluadores inyectados para pruebas offline), guarda el reporte JSON en
 ``salidas/eval/<timestamp>.json`` e imprime una tabla resumen en consola.

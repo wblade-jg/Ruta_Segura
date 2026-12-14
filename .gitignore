@@ -10,3 +10,12 @@ imagenes/uploads/
 chroma_db/
 .env
 .streamlit/secrets.toml
+
+# Documentos internos y de especificación (no se publican)
+AGENTS.md
+00_Lineamientos_Generales.md
+Enunciado_Ruta_Segura.md
+SPEC_TOOL_UBICACION_Y_RUTAS.md
+CONTRATOS.md
+ENSAYOS_CONVERSACION.md
+PLAN_OBSERVABILIDAD.md
